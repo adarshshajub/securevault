@@ -693,3 +693,67 @@ button:disabled {
     width: 100%;
   }
 }
+
+/* -----------------------------
+   Security Settings
+----------------------------- */
+
+.security-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-width: 850px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px 0;
+  border-bottom: 1px solid #eaecf0;
+}
+
+.setting-row strong {
+  display: block;
+  margin-bottom: 5px;
+}
+
+.setting-row p {
+  margin: 0;
+  color: #667085;
+  font-size: 14px;
+  max-width: 600px;
+}
+
+.setting-row select {
+  min-width: 150px;
+  padding: 9px 12px;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: white;
+}
+
+.enabled-badge {
+  background: #ecfdf3;
+  color: #027a48;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.security-warning {
+  margin: 25px 0;
+  padding: 16px;
+  background: #fffaeb;
+  border: 1px solid #fedf89;
+  border-radius: 10px;
+  color: #7a2e0b;
+}
+
+.security-warning p {
+  margin-bottom: 0;
+  color: #93370d;
+  font-size: 14px;
+}

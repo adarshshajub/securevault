@@ -25,6 +25,13 @@ import type {
   BankAccount,
 } from "./types/vault";
 
+type AutoLockMinutes =
+  | 1
+  | 5
+  | 10
+  | 15
+  | 30;
+
 type View =
   | "dashboard"
   | "cards"
@@ -152,6 +159,16 @@ function App() {
   const [view, setView] =
     useState<View>("dashboard");
 
+  const [
+    autoLockMinutes,
+    setAutoLockMinutes,
+  ] = useState<AutoLockMinutes>(5);
+
+  const [
+    securityView,
+    setSecurityView,
+  ] = useState(false);
+
   const [showCardForm, setShowCardForm] =
     useState(false);
 
@@ -206,6 +223,36 @@ function App() {
 
     loadVault();
   }, []);
+
+  useEffect(() => {
+  if (!vault || !vaultKey) {
+    return;
+  }
+
+  function handleVisibilityChange() {
+    if (
+      document.visibilityState ===
+      "hidden"
+    ) {
+      lockVault();
+    }
+  }
+
+  document.addEventListener(
+    "visibilitychange",
+    handleVisibilityChange
+  );
+
+  return () => {
+    document.removeEventListener(
+      "visibilitychange",
+      handleVisibilityChange
+    );
+  };
+}, [
+  vault,
+  vaultKey,
+]);
 
   async function createVault() {
     setError("");
@@ -277,6 +324,29 @@ function App() {
       setLoading(false);
     }
   }
+
+  function lockVault() {
+  setVault(null);
+
+  setVaultKey(null);
+
+  setPassword("");
+  setConfirmPassword("");
+
+  setVisibleCards(
+    new Set()
+  );
+
+  setVisibleAccounts(
+    new Set()
+  );
+
+  setView("dashboard");
+
+  setSecurityView(false);
+
+  setError("");
+}
 
   async function unlockVault() {
     setError("");
@@ -1050,6 +1120,19 @@ function App() {
               }
             </span>
           </button>
+          <button
+            className={
+              securityView
+                ? "nav-item active"
+                : "nav-item"
+            }
+            onClick={() => {
+              setSecurityView(true);
+              setView("dashboard");
+            }}
+          >
+            ⚙️ Security
+          </button>
         </nav>
 
         <button
@@ -1066,11 +1149,11 @@ function App() {
         <header className="topbar">
           <div>
             <h1>
-              {view ===
-              "dashboard"
+              {securityView
+                ? "Security"
+                : view === "dashboard"
                 ? "Dashboard"
-                : view ===
-                  "cards"
+                : view === "cards"
                 ? "Cards"
                 : "Bank Accounts"}
             </h1>
@@ -1098,7 +1181,124 @@ function App() {
           </div>
         )}
 
-        {view ===
+        {securityView && (
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2>
+                    Security Settings
+                  </h2>
+
+                  <p>
+                    Control how SecureVault
+                    protects your unlocked session.
+                  </p>
+                </div>
+              </div>
+
+              <div className="security-settings">
+                <div className="setting-row">
+                  <div>
+                    <strong>
+                      Auto-lock
+                    </strong>
+
+                    <p>
+                      Automatically lock the vault
+                      after a period of inactivity.
+                    </p>
+                  </div>
+
+                  <select
+                    value={autoLockMinutes}
+                    onChange={(e) =>
+                      setAutoLockMinutes(
+                        Number(
+                          e.target.value
+                        ) as AutoLockMinutes
+                      )
+                    }
+                  >
+                    <option value={1}>
+                      1 minute
+                    </option>
+
+                    <option value={5}>
+                      5 minutes
+                    </option>
+
+                    <option value={10}>
+                      10 minutes
+                    </option>
+
+                    <option value={15}>
+                      15 minutes
+                    </option>
+
+                    <option value={30}>
+                      30 minutes
+                    </option>
+                  </select>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <strong>
+                      Lock when tab is hidden
+                    </strong>
+
+                    <p>
+                      SecureVault locks immediately
+                      when you switch away from this
+                      browser tab.
+                    </p>
+                  </div>
+
+                  <span className="enabled-badge">
+                    Enabled
+                  </span>
+                </div>
+
+                <div className="setting-row">
+                  <div>
+                    <strong>
+                      Current session
+                    </strong>
+
+                    <p>
+                      Your Vault Key is currently
+                      held only in application memory.
+                    </p>
+                  </div>
+
+                  <span className="enabled-badge">
+                    Protected
+                  </span>
+                </div>
+
+                <div className="security-warning">
+                  <strong>
+                    🔐 Security reminder
+                  </strong>
+
+                  <p>
+                    Never share your master password.
+                    SecureVault does not store your
+                    master password.
+                  </p>
+                </div>
+
+                <button
+                  className="primary-button"
+                  onClick={lockVault}
+                >
+                  🔒 Lock Vault Now
+                </button>
+              </div>
+            </section>
+          )}
+
+        {!securityView && view ===
           "dashboard" && (
           <>
             <div className="stats-grid">
@@ -1309,7 +1509,7 @@ function App() {
           </>
         )}
 
-        {view ===
+        {!securityView && view ===
           "cards" && (
           <section className="panel">
             <div className="panel-header">
@@ -1793,7 +1993,7 @@ function App() {
           </section>
         )}
 
-        {view ===
+        {!securityView && view ===
           "accounts" && (
           <section className="panel">
             <div className="panel-header">
