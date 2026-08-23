@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import "./App.css";
 
 import {
-  decryptVault,
-  encryptVault,
+  generateVaultKey,
+  createVaultEncryption,
+  unwrapVaultKey,
+  decryptVaultData,
+  buildEncryptedVault,
   type EncryptedVault,
 } from "./crypto/vaultCrypto";
 
@@ -36,6 +39,9 @@ function App() {
 
   const [vault, setVault] =
     useState<VaultData | null>(null);
+
+  const [vaultKey, setVaultKey] =
+  useState<CryptoKey | null>(null);
 
   const [password, setPassword] =
     useState("");
@@ -86,23 +92,51 @@ function App() {
   try {
     setLoading(true);
 
+    // Create the empty vault.
     const newVault = createEmptyVault();
 
-    const encrypted = await encryptVault(
-      newVault,
-      password
-    );
+    // Generate a completely random Vault Key.
+    const newVaultKey =
+      await generateVaultKey();
 
+    // Use the master password ONLY to protect
+    // the Vault Key.
+    const encryptionMetadata =
+      await createVaultEncryption(
+        password,
+        newVaultKey
+      );
+
+    // Encrypt the actual vault with the Vault Key.
+    const encrypted =
+      await buildEncryptedVault(
+        newVault,
+        newVaultKey,
+        encryptionMetadata
+      );
+
+    // Save only encrypted information.
     await saveEncryptedVault(encrypted);
 
     setEncryptedVault(encrypted);
     setVault(newVault);
 
-    // Keep the password in memory while the vault is unlocked.
+    // Keep the Vault Key in memory.
+    setVaultKey(newVaultKey);
+
+    // IMPORTANT:
+    // Remove the master password from React state.
+    setPassword("");
     setConfirmPassword("");
   } catch (err) {
-    console.error(err);
-    setError("Unable to create the vault.");
+    console.error(
+      "Failed to create vault:",
+      err
+    );
+
+    setError(
+      "Unable to create the vault."
+    );
   } finally {
     setLoading(false);
   }
@@ -118,14 +152,33 @@ function App() {
   try {
     setLoading(true);
 
-    const decrypted = await decryptVault(
-      encryptedVault,
-      password
-    );
+    // Use the master password ONLY during unlock.
+    const unlockedVaultKey =
+      await unwrapVaultKey(
+        encryptedVault,
+        password
+      );
+
+    // Decrypt the vault using the unwrapped key.
+    const decrypted =
+      await decryptVaultData(
+        encryptedVault,
+        unlockedVaultKey
+      );
+
+    // Store the actual Vault Key for the session.
+    setVaultKey(unlockedVaultKey);
 
     setVault(decrypted);
+
+    // IMPORTANT:
+    // Remove master password from React state.
+    setPassword("");
   } catch (err) {
-    console.error(err);
+    console.error(
+      "Failed to unlock vault:",
+      err
+    );
 
     setError(
       "Incorrect password or corrupted vault."
@@ -135,17 +188,38 @@ function App() {
   }
 }
 
-  async function saveVault(updatedVault: VaultData) {
-    const encrypted = await encryptVault(
+  async function saveVault(
+  updatedVault: VaultData
+) {
+  if (!vaultKey || !encryptedVault) {
+    throw new Error(
+      "Vault is locked."
+    );
+  }
+
+  const encrypted =
+    await buildEncryptedVault(
       updatedVault,
-      password
+      vaultKey,
+      {
+        kdf: encryptedVault.kdf,
+        keyEncryption:
+          encryptedVault.keyEncryption,
+      }
     );
 
-    await saveEncryptedVault(encrypted);
+  await saveEncryptedVault(
+    encrypted
+  );
 
-    setEncryptedVault(encrypted);
-    setVault(updatedVault);
-  }
+  setEncryptedVault(
+    encrypted
+  );
+
+  setVault(
+    updatedVault
+  );
+}
 
   async function addCard() {
   setError("");
@@ -155,13 +229,15 @@ function App() {
     return;
   }
 
-  if (!password) {
-    setError("Session password is missing. Please unlock the vault again.");
+  if (!vaultKey) {
+    setError("Vault key is unavailable.");
     return;
   }
 
   if (!cardName || !cardBank || !cardNumber) {
-    setError("Please complete the card details.");
+    setError(
+      "Please complete the card details."
+    );
     return;
   }
 
@@ -201,10 +277,18 @@ function App() {
   }
 }
 
-  function lockVault() {
-    setVault(null);
-    setPassword("");
-  }
+function lockVault() {
+  setVault(null);
+
+  // Remove the Vault Key from application state.
+  setVaultKey(null);
+
+  // Ensure password state is also cleared.
+  setPassword("");
+  setConfirmPassword("");
+
+  setError("");
+}
 
   if (!encryptedVault) {
     return (
