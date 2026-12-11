@@ -55,7 +55,9 @@ function bytesToBase64(bytes: Uint8Array): string {
 /**
  * Convert Base64 to bytes.
  */
-function base64ToBytes(base64: string): Uint8Array {
+function base64ToBytes(
+  base64: string
+): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
 
   const bytes = new Uint8Array(binary.length);
@@ -73,9 +75,12 @@ function base64ToBytes(base64: string): Uint8Array {
  */
 async function deriveKeyEncryptionKey(
   password: string,
-  salt: Uint8Array
+  salt: Uint8Array<ArrayBuffer>
 ): Promise<CryptoKey> {
-  const derivedKey = await argon2id({
+  // hash-wasm returns a freshly allocated Uint8Array
+  // backed by a plain ArrayBuffer; narrow the type
+  // instead of copying the key material again.
+  const derivedKey = (await argon2id({
     password,
     salt,
     parallelism: ARGON2_PARALLELISM,
@@ -83,7 +88,7 @@ async function deriveKeyEncryptionKey(
     memorySize: ARGON2_MEMORY_KIB,
     hashLength: ARGON2_HASH_LENGTH,
     outputType: "binary",
-  });
+  })) as Uint8Array<ArrayBuffer>;
 
   return crypto.subtle.importKey(
     "raw",

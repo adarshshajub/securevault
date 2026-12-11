@@ -229,14 +229,60 @@ function App() {
     return;
   }
 
-  function handleVisibilityChange() {
-    if (
-      document.visibilityState ===
-      "hidden"
-    ) {
+  let timeoutId: ReturnType<typeof setTimeout>;
+
+  const resetTimer = () => {
+    clearTimeout(timeoutId);
+
+    timeoutId = setTimeout(() => {
+      lockVault();
+    }, autoLockMinutes * 60 * 1000);
+  };
+
+  const activityEvents = [
+    "mousemove",
+    "mousedown",
+    "keydown",
+    "touchstart",
+    "scroll",
+  ];
+
+  activityEvents.forEach((event) => {
+    window.addEventListener(
+      event,
+      resetTimer,
+      { passive: true }
+    );
+  });
+
+  resetTimer();
+
+  return () => {
+    clearTimeout(timeoutId);
+
+    activityEvents.forEach((event) => {
+      window.removeEventListener(
+        event,
+        resetTimer
+      );
+    });
+  };
+}, [
+  vault,
+  vaultKey,
+  autoLockMinutes,
+]);
+
+useEffect(() => {
+  if (!vault || !vaultKey) {
+    return;
+  }
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
       lockVault();
     }
-  }
+  };
 
   document.addEventListener(
     "visibilitychange",
@@ -249,10 +295,7 @@ function App() {
       handleVisibilityChange
     );
   };
-}, [
-  vault,
-  vaultKey,
-]);
+}, [vault, vaultKey]);
 
   async function createVault() {
     setError("");
@@ -327,23 +370,16 @@ function App() {
 
   function lockVault() {
   setVault(null);
-
   setVaultKey(null);
 
   setPassword("");
   setConfirmPassword("");
 
-  setVisibleCards(
-    new Set()
-  );
-
-  setVisibleAccounts(
-    new Set()
-  );
-
-  setView("dashboard");
+  setVisibleCards(new Set());
+  setVisibleAccounts(new Set());
 
   setSecurityView(false);
+  setView("dashboard");
 
   setError("");
 }
@@ -424,26 +460,6 @@ function App() {
     setVault(
       updatedVault
     );
-  }
-
-  function lockVault() {
-    setVault(null);
-    setVaultKey(null);
-
-    setPassword("");
-    setConfirmPassword("");
-
-    setVisibleCards(
-      new Set()
-    );
-
-    setVisibleAccounts(
-      new Set()
-    );
-
-    setView("dashboard");
-
-    setError("");
   }
 
   function resetCardForm() {
@@ -1068,29 +1084,30 @@ function App() {
         <nav>
           <button
             className={
-              view ===
-              "dashboard"
+              !securityView &&
+              view === "dashboard"
                 ? "nav-item active"
                 : "nav-item"
             }
-            onClick={() =>
-              setView(
-                "dashboard"
-              )
-            }
+            onClick={() => {
+              setSecurityView(false);
+              setView("dashboard");
+            }}
           >
             🏠 Dashboard
           </button>
 
           <button
             className={
+              !securityView &&
               view === "cards"
                 ? "nav-item active"
                 : "nav-item"
             }
-            onClick={() =>
-              setView("cards")
-            }
+            onClick={() => {
+              setSecurityView(false);
+              setView("cards");
+            }}
           >
             💳 Cards
             <span>
@@ -1100,16 +1117,15 @@ function App() {
 
           <button
             className={
-              view ===
-              "accounts"
+              !securityView &&
+              view === "accounts"
                 ? "nav-item active"
                 : "nav-item"
             }
-            onClick={() =>
-              setView(
-                "accounts"
-              )
-            }
+            onClick={() => {
+              setSecurityView(false);
+              setView("accounts");
+            }}
           >
             🏦 Bank Accounts
             <span>
