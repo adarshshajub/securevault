@@ -1,1162 +1,560 @@
-import {
-  useEffect,
-  useState,
-} from "react";
-
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
 import {
-  generateVaultKey,
-  createVaultEncryption,
-  unwrapVaultKey,
-  decryptVaultData,
   buildEncryptedVault,
+  createVaultEncryption,
+  decryptVaultData,
+  generateVaultKey,
+  unwrapVaultKey,
   type EncryptedVault,
 } from "./crypto/vaultCrypto";
-
+import { loadEncryptedVault, saveEncryptedVault } from "./storage/vaultStorage";
+import { createEmptyVault, type CollectionKey, type VaultData } from "./types/vault";
+import { loadSettings, saveSettings, type Settings } from "./lib/settings";
+import { downloadEncryptedBackup, readEncryptedBackup } from "./lib/utils";
+import { mergeVaults } from "./lib/merge";
 import {
-  loadEncryptedVault,
-  saveEncryptedVault,
-} from "./storage/vaultStorage";
+  connectDrive,
+  disconnectDrive,
+  downloadVault,
+  driveConfigured,
+  isDriveConnected,
+  uploadVault,
+} from "./sync/googleDrive";
+import { syncVault } from "./sync/syncVault";
 
-import type {
-  VaultData,
-  Card,
-  BankAccount,
-} from "./types/vault";
+import { AuthScreen } from "./components/AuthScreen";
+import { Dashboard } from "./components/Dashboard";
+import { ItemSection } from "./components/ItemSection";
+import { SecurityView } from "./components/SecurityView";
+import { SECTIONS, sectionFor } from "./components/sections";
 
-type AutoLockMinutes =
-  | 1
-  | 5
-  | 10
-  | 15
-  | 30;
+type Page = "dashboard" | CollectionKey | "security";
 
-type View =
-  | "dashboard"
-  | "cards"
-  | "accounts";
+const NAV: { page: Page; icon: string; label: string; short: string }[] = [
+  { page: "dashboard", icon: "🏠", label: "Dashboard", short: "Home" },
+  { page: "cards", icon: "💳", label: "Cards", short: "Cards" },
+  { page: "bankAccounts", icon: "🏦", label: "Bank Accounts", short: "Banks" },
+  { page: "credentials", icon: "🔑", label: "Banking Logins", short: "Logins" },
+  { page: "secureNotes", icon: "📝", label: "Secure Notes", short: "Notes" },
+  { page: "security", icon: "⚙️", label: "Security", short: "Security" },
+];
 
-type CardForm = {
-  name: string;
-  bank: string;
-  cardholder: string;
-  cardNumber: string;
-  expiryMonth: string;
-  expiryYear: string;
-  cardType: "Credit" | "Debit";
-  creditLimit: string;
-  billingDate: string;
-  paymentDueDate: string;
-  notes: string;
-};
+const MIN_PASSWORD_LENGTH = 12;
 
-type AccountForm = {
-  bank: string;
-  accountHolder: string;
-  accountNumber: string;
-  ifsc: string;
-  accountType: "Savings" | "Current" | "Other";
-  branch: string;
-  upiId: string;
-  notes: string;
-};
+/** Events that count as "the user is still here" for auto-lock. */
+const ACTIVITY_EVENTS = ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "wheel"];
 
-function createEmptyVault(): VaultData {
-  const now = new Date().toISOString();
+const errorMessage = (err: unknown, fallback: string) =>
+  err instanceof Error && err.message ? err.message : fallback;
 
-  return {
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-    cards: [],
-    bankAccounts: [],
-  };
+function requestPersistentStorage() {
+  // Asks the browser not to evict the vault (important on iOS/Android).
+  navigator.storage?.persist?.().catch(() => undefined);
 }
 
-const emptyCardForm: CardForm = {
-  name: "",
-  bank: "",
-  cardholder: "",
-  cardNumber: "",
-  expiryMonth: "",
-  expiryYear: "",
-  cardType: "Credit",
-  creditLimit: "",
-  billingDate: "",
-  paymentDueDate: "",
-  notes: "",
-};
+export default function App() {
+  const [loaded, setLoaded] = useState(false);
+  const [encrypted, setEncrypted] = useState<EncryptedVault | null>(null);
+  const [vault, setVault] = useState<VaultData | null>(null);
+  const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
 
-const emptyAccountForm: AccountForm = {
-  bank: "",
-  accountHolder: "",
-  accountNumber: "",
-  ifsc: "",
-  accountType: "Savings",
-  branch: "",
-  upiId: "",
-  notes: "",
-};
+  const [page, setPage] = useState<Page>("dashboard");
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(false);
 
-function maskNumber(
-  value: string,
-  visibleDigits = 4
-): string {
-  const cleaned = value.replace(/\s/g, "");
+  // Refs mirror the latest state for async work (sync, timers).
+  const encryptedRef = useRef<EncryptedVault | null>(null);
+  const vaultRef = useRef<VaultData | null>(null);
+  const keyRef = useRef<CryptoKey | null>(null);
+  const settingsRef = useRef(settings);
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const syncInFlight = useRef(false);
+  /** While a Google popup or file picker is open, hiding the page must not lock. */
+  const hiddenLockPausedUntil = useRef(0);
+  /** Lets runSync queue a follow-up sync without a circular dependency. */
+  const scheduleSyncRef = useRef<() => void>(() => undefined);
 
-  if (cleaned.length <= visibleDigits) {
-    return cleaned;
-  }
-
-  return (
-    "•".repeat(
-      Math.max(
-        0,
-        cleaned.length - visibleDigits
-      )
-    ) +
-    cleaned.slice(-visibleDigits)
-  );
-}
-
-function formatCardNumber(
-  value: string
-): string {
-  const cleaned = value.replace(/\D/g, "");
-
-  return cleaned
-    .replace(/(.{4})/g, "$1 ")
-    .trim();
-}
-
-function App() {
-  const [
-    encryptedVault,
-    setEncryptedVault,
-  ] = useState<EncryptedVault | null>(
-    null
+  const commit = useCallback(
+    (enc: EncryptedVault | null, data: VaultData | null, key: CryptoKey | null) => {
+      encryptedRef.current = enc;
+      vaultRef.current = data;
+      keyRef.current = key;
+      setEncrypted(enc);
+      setVault(data);
+      setVaultKey(key);
+    },
+    []
   );
 
-  const [vault, setVault] =
-    useState<VaultData | null>(null);
-
-  const [vaultKey, setVaultKey] =
-    useState<CryptoKey | null>(null);
-
-  const [password, setPassword] =
-    useState("");
-
-  const [confirmPassword, setConfirmPassword] =
-    useState("");
-
-  const [error, setError] =
-    useState("");
-
-  const [loading, setLoading] =
-    useState(false);
-
-  const [view, setView] =
-    useState<View>("dashboard");
-
-  const [
-    autoLockMinutes,
-    setAutoLockMinutes,
-  ] = useState<AutoLockMinutes>(5);
-
-  const [
-    securityView,
-    setSecurityView,
-  ] = useState(false);
-
-  const [showCardForm, setShowCardForm] =
-    useState(false);
-
-  const [showAccountForm, setShowAccountForm] =
-    useState(false);
-
-  const [editingCardId, setEditingCardId] =
-    useState<string | null>(null);
-
-  const [
-    editingAccountId,
-    setEditingAccountId,
-  ] = useState<string | null>(null);
-
-  const [visibleCards, setVisibleCards] =
-    useState<Set<string>>(
-      new Set()
-    );
-
-  const [
-    visibleAccounts,
-    setVisibleAccounts,
-  ] = useState<Set<string>>(
-    new Set()
-  );
-
-  const [cardForm, setCardForm] =
-    useState<CardForm>(
-      emptyCardForm
-    );
-
-  const [accountForm, setAccountForm] =
-    useState<AccountForm>(
-      emptyAccountForm
-    );
-
-  useEffect(() => {
-    async function loadVault() {
-      try {
-        const existing =
-          await loadEncryptedVault();
-
-        setEncryptedVault(existing);
-      } catch (err) {
-        console.error(err);
-
-        setError(
-          "Unable to load the local vault."
-        );
-      }
-    }
-
-    loadVault();
+  const notify = useCallback((message: string) => {
+    setNotice(message);
   }, []);
 
   useEffect(() => {
-  if (!vault || !vaultKey) {
-    return;
-  }
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
-  let timeoutId: ReturnType<typeof setTimeout>;
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    saveSettings(next);
+    setSettings(next);
+  }, []);
 
-  const resetTimer = () => {
-    clearTimeout(timeoutId);
+  /* ---------------- Load ---------------- */
 
-    timeoutId = setTimeout(() => {
-      lockVault();
-    }, autoLockMinutes * 60 * 1000);
-  };
+  useEffect(() => {
+    loadEncryptedVault()
+      .then((existing) => {
+        encryptedRef.current = existing;
+        setEncrypted(existing);
+      })
+      .catch((err) => {
+        console.error(err);
+        setError("Unable to open this browser's storage. Private browsing may block it.");
+      })
+      .finally(() => setLoaded(true));
+  }, []);
 
-  const activityEvents = [
-    "mousemove",
-    "mousedown",
-    "keydown",
-    "touchstart",
-    "scroll",
-  ];
+  /* ---------------- Locking ---------------- */
 
-  activityEvents.forEach((event) => {
-    window.addEventListener(
-      event,
-      resetTimer,
-      { passive: true }
-    );
-  });
+  const lockVault = useCallback(() => {
+    clearTimeout(syncTimer.current);
+    commit(encryptedRef.current, null, null);
+    setPage("dashboard");
+    setError("");
+  }, [commit]);
 
-  resetTimer();
+  useEffect(() => {
+    if (!vaultKey) return;
 
-  return () => {
-    clearTimeout(timeoutId);
+    let lastActivity = Date.now();
+    const onActivity = () => {
+      lastActivity = Date.now();
+    };
 
-    activityEvents.forEach((event) => {
-      window.removeEventListener(
-        event,
-        resetTimer
-      );
-    });
-  };
-}, [
-  vault,
-  vaultKey,
-  autoLockMinutes,
-]);
+    // Checking a timestamp (rather than one long setTimeout) still
+    // locks correctly after the laptop sleeps or the tab is throttled.
+    const timer = setInterval(() => {
+      if (Date.now() - lastActivity >= settings.autoLockMinutes * 60_000) lockVault();
+    }, 5_000);
 
-useEffect(() => {
-  if (!vault || !vaultKey) {
-    return;
-  }
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" && Date.now() > hiddenLockPausedUntil.current) {
+        lockVault();
+      }
+    };
+    const onPageHide = () => {
+      if (Date.now() > hiddenLockPausedUntil.current) lockVault();
+    };
 
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === "hidden") {
-      lockVault();
-    }
-  };
+    ACTIVITY_EVENTS.forEach((e) => window.addEventListener(e, onActivity, { passive: true }));
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
 
-  document.addEventListener(
-    "visibilitychange",
-    handleVisibilityChange
+    return () => {
+      clearInterval(timer);
+      ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, onActivity));
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [vaultKey, settings.autoLockMinutes, lockVault]);
+
+  const pauseHiddenLock = useCallback((ms = 120_000) => {
+    hiddenLockPausedUntil.current = Date.now() + ms;
+  }, []);
+
+  /* ---------------- Google Drive sync ---------------- */
+
+  const runSync = useCallback(
+    async (manual: boolean) => {
+      const enc = encryptedRef.current;
+      const data = vaultRef.current;
+      const key = keyRef.current;
+      if (!enc || !data || !key || syncInFlight.current) return;
+      if (!isDriveConnected()) {
+        setDriveConnected(false);
+        if (manual) setError("Google session expired. Connect Google Drive again.");
+        return;
+      }
+
+      syncInFlight.current = true;
+      setSyncing(true);
+      try {
+        const result = await syncVault(enc, data, key);
+        let finalData = result.data;
+        let finalEnc = result.encrypted;
+
+        // The user edited while we were syncing: fold those edits in.
+        const latest = vaultRef.current;
+        const editedMeanwhile = latest !== null && latest !== data;
+        if (editedMeanwhile) {
+          finalData = mergeVaults(latest, result.data);
+          finalEnc = await buildEncryptedVault(finalData, key, result.encrypted);
+        }
+
+        await saveEncryptedVault(finalEnc);
+        // If the vault was locked during sync, keep it locked.
+        commit(finalEnc, keyRef.current ? finalData : null, keyRef.current);
+        updateSettings({ lastDriveSync: new Date().toISOString() });
+
+        if (result.passwordChanged) {
+          notify("Synced. Your master password was changed on another device — use the new one next time.");
+        } else if (manual || result.pulled) {
+          notify(result.pulled ? "Synced — changes from your other device were added." : "Synced with Google Drive.");
+        }
+
+        if (editedMeanwhile) scheduleSyncRef.current();
+      } catch (err) {
+        console.error(err);
+        if (!isDriveConnected()) setDriveConnected(false);
+        setError(errorMessage(err, "Sync with Google Drive failed."));
+      } finally {
+        syncInFlight.current = false;
+        setSyncing(false);
+      }
+    },
+    [commit, notify, updateSettings]
   );
 
-  return () => {
-    document.removeEventListener(
-      "visibilitychange",
-      handleVisibilityChange
-    );
-  };
-}, [vault, vaultKey]);
+  const scheduleSync = useCallback(() => {
+    if (!settingsRef.current.driveAutoSync || !isDriveConnected()) return;
+    clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => runSync(false), 1500);
+  }, [runSync]);
 
-  async function createVault() {
+  // runSync needs to reschedule itself; a ref breaks the cycle.
+  useEffect(() => {
+    scheduleSyncRef.current = scheduleSync;
+  }, [scheduleSync]);
+
+  async function handleDriveConnect() {
     setError("");
-
-    if (password.length < 12) {
-      setError(
-        "Use a master password with at least 12 characters."
-      );
-      return;
-    }
-
-    if (
-      password !==
-      confirmPassword
-    ) {
-      setError(
-        "Passwords do not match."
-      );
-      return;
-    }
-
+    pauseHiddenLock();
     try {
-      setLoading(true);
-
-      const newVault =
-        createEmptyVault();
-
-      const newVaultKey =
-        await generateVaultKey();
-
-      const encryptionMetadata =
-        await createVaultEncryption(
-          password,
-          newVaultKey
-        );
-
-      const encrypted =
-        await buildEncryptedVault(
-          newVault,
-          newVaultKey,
-          encryptionMetadata
-        );
-
-      await saveEncryptedVault(
-        encrypted
-      );
-
-      setEncryptedVault(
-        encrypted
-      );
-
-      setVault(
-        newVault
-      );
-
-      setVaultKey(
-        newVaultKey
-      );
-
-      setPassword("");
-      setConfirmPassword("");
+      await connectDrive();
+      setDriveConnected(true);
+      await runSync(true);
     } catch (err) {
-      console.error(err);
-
-      setError(
-        "Unable to create the vault."
-      );
+      setError(errorMessage(err, "Could not connect to Google Drive."));
     } finally {
-      setLoading(false);
+      pauseHiddenLock(2_000);
     }
   }
 
-  function lockVault() {
-  setVault(null);
-  setVaultKey(null);
+  function handleDriveDisconnect() {
+    disconnectDrive();
+    setDriveConnected(false);
+    notify("Disconnected from Google Drive.");
+  }
 
-  setPassword("");
-  setConfirmPassword("");
+  async function handleDriveOverwrite() {
+    const enc = encryptedRef.current;
+    if (!enc) return;
+    if (!window.confirm("Replace the vault in Google Drive with this device's vault? Anything only in Drive will be lost.")) return;
+    setSyncing(true);
+    try {
+      await uploadVault(enc);
+      updateSettings({ lastDriveSync: new Date().toISOString() });
+      notify("Google Drive now holds this device's vault.");
+    } catch (err) {
+      setError(errorMessage(err, "Upload failed."));
+    } finally {
+      setSyncing(false);
+    }
+  }
 
-  setVisibleCards(new Set());
-  setVisibleAccounts(new Set());
-
-  setSecurityView(false);
-  setView("dashboard");
-
-  setError("");
-}
-
-  async function unlockVault() {
+  /** Replace this device's vault with Drive's copy, then ask to unlock it. */
+  async function restoreFromDrive(confirmFirst: boolean) {
     setError("");
-
-    if (!encryptedVault) {
+    if (
+      confirmFirst &&
+      !window.confirm("Replace this device's vault with the copy in Google Drive? Anything only on this device will be lost.")
+    ) {
       return;
     }
 
+    setBusy(true);
+    pauseHiddenLock();
     try {
-      setLoading(true);
-
-      const unlockedVaultKey =
-        await unwrapVaultKey(
-          encryptedVault,
-          password
-        );
-
-      const decrypted =
-        await decryptVaultData(
-          encryptedVault,
-          unlockedVaultKey
-        );
-
-      setVaultKey(
-        unlockedVaultKey
-      );
-
-      setVault(
-        decrypted
-      );
-
-      setPassword("");
+      if (!isDriveConnected()) await connectDrive();
+      setDriveConnected(true);
+      const remote = await downloadVault();
+      if (!remote) {
+        setError("There is no SecureVault backup in this Google account yet.");
+        return;
+      }
+      await saveEncryptedVault(remote);
+      lockVault();
+      commit(remote, null, null);
+      requestPersistentStorage();
+      notify("Vault restored from Google Drive. Unlock it with the master password you use on your other device.");
     } catch (err) {
-      console.error(err);
-
-      setError(
-        "Incorrect password or corrupted vault."
-      );
+      setError(errorMessage(err, "Could not restore from Google Drive."));
     } finally {
-      setLoading(false);
+      setBusy(false);
+      pauseHiddenLock(2_000);
     }
   }
 
-  async function saveVault(
-    updatedVault: VaultData
-  ) {
-    if (
-      !vaultKey ||
-      !encryptedVault
-    ) {
-      throw new Error(
-        "Vault is locked."
-      );
-    }
+  /* ---------------- Vault lifecycle ---------------- */
 
-    const encrypted =
-      await buildEncryptedVault(
-        updatedVault,
-        vaultKey,
-        {
-          kdf: encryptedVault.kdf,
-          keyEncryption:
-            encryptedVault.keyEncryption,
-        }
-      );
-
-    await saveEncryptedVault(
-      encrypted
-    );
-
-    setEncryptedVault(
-      encrypted
-    );
-
-    setVault(
-      updatedVault
-    );
-  }
-
-  function resetCardForm() {
-    setCardForm(
-      emptyCardForm
-    );
-
-    setEditingCardId(null);
-    setShowCardForm(false);
-  }
-
-  function resetAccountForm() {
-    setAccountForm(
-      emptyAccountForm
-    );
-
-    setEditingAccountId(null);
-    setShowAccountForm(false);
-  }
-
-  async function saveCard() {
+  async function createVault(password: string, confirm: string) {
     setError("");
-
-    if (!vault || !vaultKey) {
-      setError(
-        "Vault is locked."
-      );
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(`Use a master password with at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return;
+    }
+    if (password !== confirm) {
+      setError("Passwords do not match.");
       return;
     }
 
-    if (
-      !cardForm.name ||
-      !cardForm.bank ||
-      !cardForm.cardNumber ||
-      !cardForm.expiryMonth ||
-      !cardForm.expiryYear
-    ) {
-      setError(
-        "Please complete all required card fields."
-      );
-      return;
-    }
-
-    const cleanNumber =
-      cardForm.cardNumber.replace(
-        /\s/g,
-        ""
-      );
-
-    if (
-      cleanNumber.length < 12 ||
-      cleanNumber.length > 19
-    ) {
-      setError(
-        "Please enter a valid card number."
-      );
-      return;
-    }
-
+    setBusy(true);
     try {
-      setLoading(true);
-
-      let updatedCards: Card[];
-
-      if (editingCardId) {
-        updatedCards =
-          vault.cards.map(
-            (card) =>
-              card.id ===
-              editingCardId
-                ? {
-                    ...card,
-                    name:
-                      cardForm.name,
-                    bank:
-                      cardForm.bank,
-                    cardholder:
-                      cardForm.cardholder,
-                    cardNumber:
-                      cleanNumber,
-                    expiryMonth:
-                      cardForm.expiryMonth,
-                    expiryYear:
-                      cardForm.expiryYear,
-                    cardType:
-                      cardForm.cardType,
-                    creditLimit:
-                      cardForm.creditLimit,
-                    billingDate:
-                      cardForm.billingDate,
-                    paymentDueDate:
-                      cardForm.paymentDueDate,
-                    notes:
-                      cardForm.notes,
-                  }
-                : card
-          );
-      } else {
-        const newCard: Card = {
-          id:
-            crypto.randomUUID(),
-
-          name:
-            cardForm.name,
-
-          bank:
-            cardForm.bank,
-
-          cardholder:
-            cardForm.cardholder,
-
-          cardNumber:
-            cleanNumber,
-
-          expiryMonth:
-            cardForm.expiryMonth,
-
-          expiryYear:
-            cardForm.expiryYear,
-
-          cardType:
-            cardForm.cardType,
-
-          creditLimit:
-            cardForm.creditLimit,
-
-          billingDate:
-            cardForm.billingDate,
-
-          paymentDueDate:
-            cardForm.paymentDueDate,
-
-          notes:
-            cardForm.notes,
-        };
-
-        updatedCards = [
-          ...vault.cards,
-          newCard,
-        ];
-      }
-
-      await saveVault({
-        ...vault,
-        cards:
-          updatedCards,
-        updatedAt:
-          new Date().toISOString(),
-      });
-
-      resetCardForm();
-
-      setView("cards");
+      const data = createEmptyVault();
+      const key = await generateVaultKey();
+      const meta = await createVaultEncryption(password, key);
+      const enc = await buildEncryptedVault(data, key, meta);
+      await saveEncryptedVault(enc);
+      commit(enc, data, key);
+      requestPersistentStorage();
     } catch (err) {
       console.error(err);
-
-      setError(
-        "Unable to save the card."
-      );
+      setError("Unable to create the vault.");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  async function deleteCard(
-    id: string
-  ) {
-    if (!vault) {
-      return;
-    }
-
-    const confirmed =
-      window.confirm(
-        "Delete this card permanently?"
-      );
-
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      setLoading(true);
-
-      const updatedCards =
-        vault.cards.filter(
-          (card) =>
-            card.id !== id
-        );
-
-      await saveVault({
-        ...vault,
-        cards:
-          updatedCards,
-        updatedAt:
-          new Date().toISOString(),
-      });
-    } catch (err) {
-      console.error(err);
-
-      setError(
-        "Unable to delete the card."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  function editCard(
-    card: Card
-  ) {
-    setEditingCardId(
-      card.id
-    );
-
-    setCardForm({
-      name: card.name,
-      bank: card.bank,
-      cardholder:
-        card.cardholder,
-      cardNumber:
-        card.cardNumber,
-      expiryMonth:
-        card.expiryMonth,
-      expiryYear:
-        card.expiryYear,
-      cardType:
-        card.cardType,
-      creditLimit:
-        card.creditLimit ??
-        "",
-      billingDate:
-        card.billingDate ??
-        "",
-      paymentDueDate:
-        card.paymentDueDate ??
-        "",
-      notes:
-        card.notes ??
-        "",
-    });
-
-    setShowCardForm(true);
-  }
-
-  async function saveBankAccount() {
+  async function unlockVault(password: string) {
+    const enc = encryptedRef.current;
+    if (!enc || !password) return;
     setError("");
+    setBusy(true);
 
-    if (!vault || !vaultKey) {
-      setError(
-        "Vault is locked."
-      );
-      return;
-    }
-
-    if (
-      !accountForm.bank ||
-      !accountForm.accountHolder ||
-      !accountForm.accountNumber ||
-      !accountForm.ifsc
-    ) {
-      setError(
-        "Please complete all required bank account fields."
-      );
+    let key: CryptoKey;
+    try {
+      key = await unwrapVaultKey(enc, password);
+    } catch {
+      setError("Incorrect master password.");
+      setBusy(false);
       return;
     }
 
     try {
-      setLoading(true);
-
-      let updatedAccounts: BankAccount[];
-
-      if (editingAccountId) {
-        updatedAccounts =
-          vault.bankAccounts.map(
-            (account) =>
-              account.id ===
-              editingAccountId
-                ? {
-                    ...account,
-                    bank:
-                      accountForm.bank,
-                    accountHolder:
-                      accountForm.accountHolder,
-                    accountNumber:
-                      accountForm.accountNumber,
-                    ifsc:
-                      accountForm.ifsc.toUpperCase(),
-                    accountType:
-                      accountForm.accountType,
-                    branch:
-                      accountForm.branch,
-                    upiId:
-                      accountForm.upiId,
-                    notes:
-                      accountForm.notes,
-                  }
-                : account
-          );
-      } else {
-        const newAccount: BankAccount =
-          {
-            id:
-              crypto.randomUUID(),
-
-            bank:
-              accountForm.bank,
-
-            accountHolder:
-              accountForm.accountHolder,
-
-            accountNumber:
-              accountForm.accountNumber,
-
-            ifsc:
-              accountForm.ifsc.toUpperCase(),
-
-            accountType:
-              accountForm.accountType,
-
-            branch:
-              accountForm.branch,
-
-            upiId:
-              accountForm.upiId,
-
-            notes:
-              accountForm.notes,
-          };
-
-        updatedAccounts = [
-          ...vault.bankAccounts,
-          newAccount,
-        ];
+      const data = await decryptVaultData(enc, key);
+      commit(enc, data, key);
+      requestPersistentStorage();
+      if (settingsRef.current.driveAutoSync && isDriveConnected()) {
+        setTimeout(() => runSync(false), 0);
       }
-
-      await saveVault({
-        ...vault,
-        bankAccounts:
-          updatedAccounts,
-        updatedAt:
-          new Date().toISOString(),
-      });
-
-      resetAccountForm();
-
-      setView(
-        "accounts"
-      );
     } catch (err) {
       console.error(err);
-
-      setError(
-        "Unable to save the bank account."
-      );
+      setError("The vault data is damaged or from an unsupported version.");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  async function deleteBankAccount(
-    id: string
-  ) {
-    if (!vault) {
-      return;
-    }
+  /** Encrypt, store and (optionally) sync a new version of the vault. */
+  async function persist(data: VaultData) {
+    const key = keyRef.current;
+    const enc = encryptedRef.current;
+    if (!key || !enc) throw new Error("Vault is locked.");
 
-    const confirmed =
-      window.confirm(
-        "Delete this bank account permanently?"
-      );
+    const next = await buildEncryptedVault(data, key, enc);
+    await saveEncryptedVault(next);
+    commit(next, data, key);
+    scheduleSync();
+  }
 
-    if (!confirmed) {
-      return;
-    }
+  async function saveItem(collection: CollectionKey, item: Record<string, string> & { id: string }) {
+    const current = vaultRef.current;
+    if (!current) throw new Error("Vault is locked.");
 
+    const now = new Date().toISOString();
+    const stamped = { ...item, updatedAt: now };
+    const list = current[collection] as unknown as Record<string, string>[];
+    const exists = list.some((i) => i.id === item.id);
+    const updated = exists ? list.map((i) => (i.id === item.id ? stamped : i)) : [...list, stamped];
+
+    setBusy(true);
     try {
-      setLoading(true);
-
-      const updatedAccounts =
-        vault.bankAccounts.filter(
-          (account) =>
-            account.id !== id
-        );
-
-      await saveVault({
-        ...vault,
-        bankAccounts:
-          updatedAccounts,
-        updatedAt:
-          new Date().toISOString(),
-      });
-    } catch (err) {
-      console.error(err);
-
-      setError(
-        "Unable to delete the bank account."
-      );
+      await persist({ ...current, [collection]: updated, updatedAt: now });
+      notify(`${sectionFor(collection).singular} saved.`);
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  function editBankAccount(
-    account: BankAccount
-  ) {
-    setEditingAccountId(
-      account.id
-    );
+  async function deleteItem(collection: CollectionKey, id: string) {
+    const current = vaultRef.current;
+    if (!current) return;
 
-    setAccountForm({
-      bank: account.bank,
-      accountHolder:
-        account.accountHolder,
-      accountNumber:
-        account.accountNumber,
-      ifsc:
-        account.ifsc,
-      accountType:
-        account.accountType,
-      branch:
-        account.branch ??
-        "",
-      upiId:
-        account.upiId ??
-        "",
-      notes:
-        account.notes ??
-        "",
-    });
-
-    setShowAccountForm(
-      true
-    );
+    const now = new Date().toISOString();
+    setBusy(true);
+    try {
+      await persist({
+        ...current,
+        [collection]: (current[collection] as { id: string }[]).filter((i) => i.id !== id),
+        tombstones: [...current.tombstones.filter((t) => t.id !== id), { id, deletedAt: now }],
+        updatedAt: now,
+      });
+      notify(`${sectionFor(collection).singular} deleted.`);
+    } catch (err) {
+      setError(errorMessage(err, "Unable to delete."));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function toggleCardVisibility(
-    id: string
-  ) {
-    setVisibleCards(
-      (current) => {
-        const next =
-          new Set(current);
+  async function changePassword(current: string, next: string, confirm: string): Promise<boolean> {
+    setError("");
+    const enc = encryptedRef.current;
+    const key = keyRef.current;
+    const data = vaultRef.current;
+    if (!enc || !key || !data) return false;
 
-        if (next.has(id)) {
-          next.delete(id);
-        } else {
-          next.add(id);
-        }
+    if (next.length < MIN_PASSWORD_LENGTH) {
+      setError(`The new password needs at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return false;
+    }
+    if (next !== confirm) {
+      setError("The new passwords do not match.");
+      return false;
+    }
 
-        return next;
+    setBusy(true);
+    try {
+      try {
+        await unwrapVaultKey(enc, current);
+      } catch {
+        setError("The current password is incorrect.");
+        return false;
       }
-    );
+      const meta = await createVaultEncryption(next, key);
+      const updated = await buildEncryptedVault(data, key, meta);
+      await saveEncryptedVault(updated);
+      commit(updated, data, key);
+      scheduleSync();
+      notify("Master password changed.");
+      return true;
+    } catch (err) {
+      console.error(err);
+      setError("Unable to change the master password.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function toggleAccountVisibility(
-    id: string
-  ) {
-    setVisibleAccounts(
-      (current) => {
-        const next =
-          new Set(current);
-
-        if (next.has(id)) {
-          next.delete(id);
-        } else {
-          next.add(id);
-        }
-
-        return next;
+  async function importBackup(file: File) {
+    setError("");
+    pauseHiddenLock(2_000);
+    try {
+      const backup = await readEncryptedBackup(file);
+      if (
+        encryptedRef.current &&
+        !window.confirm("Replace this device's vault with the backup file? The current vault on this device will be overwritten.")
+      ) {
+        return;
       }
-    );
+      await saveEncryptedVault(backup);
+      lockVault();
+      commit(backup, null, null);
+      requestPersistentStorage();
+      notify("Backup imported. Unlock it with the master password it was created with.");
+    } catch (err) {
+      setError(errorMessage(err, "Could not import that file."));
+    }
   }
 
-  if (!encryptedVault) {
-    return (
-      <main className="auth-container">
-        <div className="auth-card">
-          <div className="logo">
-            🔐
-          </div>
+  function exportBackup() {
+    if (encryptedRef.current) {
+      downloadEncryptedBackup(encryptedRef.current);
+      notify("Encrypted backup downloaded.");
+    }
+  }
 
-          <h1>
-            SecureVault
-          </h1>
+  /* ---------------- Render ---------------- */
 
-          <p>
-            Create your encrypted
-            local vault
-          </p>
-
-          <label>
-            Master Password
-          </label>
-
-          <input
-            type="password"
-            value={password}
-            onChange={(e) =>
-              setPassword(
-                e.target.value
-              )
-            }
-            placeholder="Minimum 12 characters"
-          />
-
-          <label>
-            Confirm Password
-          </label>
-
-          <input
-            type="password"
-            value={
-              confirmPassword
-            }
-            onChange={(e) =>
-              setConfirmPassword(
-                e.target.value
-              )
-            }
-            placeholder="Confirm password"
-          />
-
-          <button
-            className="primary-button"
-            onClick={
-              createVault
-            }
-            disabled={loading}
-          >
-            {loading
-              ? "Creating..."
-              : "Create Secure Vault"}
-          </button>
-
-          {error && (
-            <div className="error">
-              {error}
-            </div>
-          )}
-
-          <div className="security-note">
-            🔒 Your vault is stored
-            locally and encrypted.
-          </div>
+  const banners = (
+    <>
+      {notice && (
+        <div className="notice-banner" role="status">
+          {notice}
         </div>
-      </main>
-    );
+      )}
+    </>
+  );
+
+  if (!loaded) {
+    return <main className="auth-container" aria-busy="true" />;
   }
 
-  if (!vault) {
+  if (!vault || !vaultKey) {
     return (
-      <main className="auth-container">
-        <div className="auth-card">
-          <div className="logo">
-            🔐
-          </div>
-
-          <h1>
-            SecureVault
-          </h1>
-
-          <p>
-            Enter your master
-            password to unlock
-          </p>
-
-          <label>
-            Master Password
-          </label>
-
-          <input
-            type="password"
-            value={password}
-            onChange={(e) =>
-              setPassword(
-                e.target.value
-              )
-            }
-            onKeyDown={(e) => {
-              if (
-                e.key ===
-                "Enter"
-              ) {
-                unlockVault();
-              }
-            }}
-            autoFocus
-          />
-
-          <button
-            className="primary-button"
-            onClick={
-              unlockVault
-            }
-            disabled={loading}
-          >
-            {loading
-              ? "Unlocking..."
-              : "Unlock Vault"}
-          </button>
-
-          {error && (
-            <div className="error">
-              {error}
-            </div>
-          )}
-        </div>
-      </main>
+      <>
+        {banners}
+        <AuthScreen
+          key={encrypted ? "unlock" : "setup"}
+          mode={encrypted ? "unlock" : "setup"}
+          busy={busy}
+          error={error}
+          driveAvailable={driveConfigured}
+          onCreate={createVault}
+          onUnlock={unlockVault}
+          onImportFile={importBackup}
+          onRestoreFromDrive={() => restoreFromDrive(false)}
+          beforeFilePicker={() => pauseHiddenLock()}
+        />
+      </>
     );
   }
+
+  const current = NAV.find((n) => n.page === page)!;
+  const connected = driveConnected && isDriveConnected();
 
   return (
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          🔐
-          <span>
-            SecureVault
-          </span>
+          🔐 <span>SecureVault</span>
         </div>
 
-        <nav>
-          <button
-            className={
-              !securityView &&
-              view === "dashboard"
-                ? "nav-item active"
-                : "nav-item"
-            }
-            onClick={() => {
-              setSecurityView(false);
-              setView("dashboard");
-            }}
-          >
-            🏠 Dashboard
-          </button>
-
-          <button
-            className={
-              !securityView &&
-              view === "cards"
-                ? "nav-item active"
-                : "nav-item"
-            }
-            onClick={() => {
-              setSecurityView(false);
-              setView("cards");
-            }}
-          >
-            💳 Cards
-            <span>
-              {vault.cards.length}
-            </span>
-          </button>
-
-          <button
-            className={
-              !securityView &&
-              view === "accounts"
-                ? "nav-item active"
-                : "nav-item"
-            }
-            onClick={() => {
-              setSecurityView(false);
-              setView("accounts");
-            }}
-          >
-            🏦 Bank Accounts
-            <span>
-              {
-                vault
-                  .bankAccounts
-                  .length
-              }
-            </span>
-          </button>
-          <button
-            className={
-              securityView
-                ? "nav-item active"
-                : "nav-item"
-            }
-            onClick={() => {
-              setSecurityView(true);
-              setView("dashboard");
-            }}
-          >
-            ⚙️ Security
-          </button>
+        <nav aria-label="Main">
+          {NAV.map((item) => {
+            const count = item.page !== "dashboard" && item.page !== "security" ? vault[item.page].length : null;
+            return (
+              <button
+                key={item.page}
+                className={page === item.page ? "nav-item active" : "nav-item"}
+                aria-current={page === item.page ? "page" : undefined}
+                aria-label={count !== null ? `${item.label} (${count})` : item.label}
+                onClick={() => {
+                  setPage(item.page);
+                  setError("");
+                }}
+              >
+                <span className="nav-icon">{item.icon}</span>
+                <span className="nav-label">{item.label}</span>
+                <span className="nav-short">{item.short}</span>
+                {count !== null && <span className="nav-count">{count}</span>}
+              </button>
+            );
+          })}
         </nav>
 
-        <button
-          className="lock-button"
-          onClick={
-            lockVault
-          }
-        >
+        <button className="lock-button" onClick={lockVault}>
           🔒 Lock Vault
         </button>
       </aside>
@@ -1164,1243 +562,63 @@ useEffect(() => {
       <main className="main">
         <header className="topbar">
           <div>
-            <h1>
-              {securityView
-                ? "Security"
-                : view === "dashboard"
-                ? "Dashboard"
-                : view === "cards"
-                ? "Cards"
-                : "Bank Accounts"}
-            </h1>
-
+            <h1>{current.label}</h1>
             <p>
-              Your information is
-              stored locally and
-              encrypted.
+              Stored on this device, encrypted.
+              {connected && (syncing ? " Syncing…" : " Google Drive connected.")}
             </p>
           </div>
-
-          <button
-            className="lock-small"
-            onClick={
-              lockVault
-            }
-          >
+          <button className="lock-small" onClick={lockVault}>
             🔒 Lock
           </button>
         </header>
 
+        {banners}
         {error && (
-          <div className="error-banner">
-            {error}
+          <div className="error-banner" role="alert">
+            <span>{error}</span>
+            <button className="icon-button" aria-label="Dismiss" onClick={() => setError("")}>
+              ✕
+            </button>
           </div>
         )}
 
-        {securityView && (
-            <section className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2>
-                    Security Settings
-                  </h2>
-
-                  <p>
-                    Control how SecureVault
-                    protects your unlocked session.
-                  </p>
-                </div>
-              </div>
-
-              <div className="security-settings">
-                <div className="setting-row">
-                  <div>
-                    <strong>
-                      Auto-lock
-                    </strong>
-
-                    <p>
-                      Automatically lock the vault
-                      after a period of inactivity.
-                    </p>
-                  </div>
-
-                  <select
-                    value={autoLockMinutes}
-                    onChange={(e) =>
-                      setAutoLockMinutes(
-                        Number(
-                          e.target.value
-                        ) as AutoLockMinutes
-                      )
-                    }
-                  >
-                    <option value={1}>
-                      1 minute
-                    </option>
-
-                    <option value={5}>
-                      5 minutes
-                    </option>
-
-                    <option value={10}>
-                      10 minutes
-                    </option>
-
-                    <option value={15}>
-                      15 minutes
-                    </option>
-
-                    <option value={30}>
-                      30 minutes
-                    </option>
-                  </select>
-                </div>
-
-                <div className="setting-row">
-                  <div>
-                    <strong>
-                      Lock when tab is hidden
-                    </strong>
-
-                    <p>
-                      SecureVault locks immediately
-                      when you switch away from this
-                      browser tab.
-                    </p>
-                  </div>
-
-                  <span className="enabled-badge">
-                    Enabled
-                  </span>
-                </div>
-
-                <div className="setting-row">
-                  <div>
-                    <strong>
-                      Current session
-                    </strong>
-
-                    <p>
-                      Your Vault Key is currently
-                      held only in application memory.
-                    </p>
-                  </div>
-
-                  <span className="enabled-badge">
-                    Protected
-                  </span>
-                </div>
-
-                <div className="security-warning">
-                  <strong>
-                    🔐 Security reminder
-                  </strong>
-
-                  <p>
-                    Never share your master password.
-                    SecureVault does not store your
-                    master password.
-                  </p>
-                </div>
-
-                <button
-                  className="primary-button"
-                  onClick={lockVault}
-                >
-                  🔒 Lock Vault Now
-                </button>
-              </div>
-            </section>
-          )}
-
-        {!securityView && view ===
-          "dashboard" && (
-          <>
-            <div className="stats-grid">
-              <div
-                className="stat-card"
-                onClick={() =>
-                  setView(
-                    "cards"
-                  )
-                }
-              >
-                <div className="stat-icon">
-                  💳
-                </div>
-
-                <div>
-                  <strong>
-                    {
-                      vault
-                        .cards
-                        .length
-                    }
-                  </strong>
-
-                  <span>
-                    Cards
-                  </span>
-                </div>
-              </div>
-
-              <div
-                className="stat-card"
-                onClick={() =>
-                  setView(
-                    "accounts"
-                  )
-                }
-              >
-                <div className="stat-icon">
-                  🏦
-                </div>
-
-                <div>
-                  <strong>
-                    {
-                      vault
-                        .bankAccounts
-                        .length
-                    }
-                  </strong>
-
-                  <span>
-                    Bank Accounts
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="dashboard-grid">
-              <section className="panel">
-                <div className="panel-header">
-                  <h2>
-                    Recent Cards
-                  </h2>
-
-                  <button
-                    onClick={() =>
-                      setView(
-                        "cards"
-                      )
-                    }
-                  >
-                    View All
-                  </button>
-                </div>
-
-                {vault.cards
-                  .slice(-3)
-                  .reverse()
-                  .map(
-                    (card) => (
-                      <div
-                        className="mini-item"
-                        key={
-                          card.id
-                        }
-                      >
-                        <div className="mini-icon">
-                          💳
-                        </div>
-
-                        <div>
-                          <strong>
-                            {
-                              card.name
-                            }
-                          </strong>
-
-                          <span>
-                            {
-                              card.bank
-                            }
-                          </span>
-                        </div>
-
-                        <span>
-                          ••••
-                          {" "}
-                          {
-                            card
-                              .cardNumber
-                              .slice(
-                                -4
-                              )
-                          }
-                        </span>
-                      </div>
-                    )
-                  )}
-
-                {vault.cards
-                  .length ===
-                  0 && (
-                  <div className="empty">
-                    No cards added
-                    yet.
-                  </div>
-                )}
-              </section>
-
-              <section className="panel">
-                <div className="panel-header">
-                  <h2>
-                    Recent Bank
-                    Accounts
-                  </h2>
-
-                  <button
-                    onClick={() =>
-                      setView(
-                        "accounts"
-                      )
-                    }
-                  >
-                    View All
-                  </button>
-                </div>
-
-                {vault
-                  .bankAccounts
-                  .slice(-3)
-                  .reverse()
-                  .map(
-                    (account) => (
-                      <div
-                        className="mini-item"
-                        key={
-                          account.id
-                        }
-                      >
-                        <div className="mini-icon">
-                          🏦
-                        </div>
-
-                        <div>
-                          <strong>
-                            {
-                              account
-                                .bank
-                            }
-                          </strong>
-
-                          <span>
-                            {
-                              account
-                                .accountType
-                            }
-                          </span>
-                        </div>
-
-                        <span>
-                          ••••
-                          {" "}
-                          {
-                            account
-                              .accountNumber
-                              .slice(
-                                -4
-                              )
-                          }
-                        </span>
-                      </div>
-                    )
-                  )}
-
-                {vault
-                  .bankAccounts
-                  .length ===
-                  0 && (
-                  <div className="empty">
-                    No bank
-                    accounts added
-                    yet.
-                  </div>
-                )}
-              </section>
-            </div>
-          </>
-        )}
-
-        {!securityView && view ===
-          "cards" && (
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>
-                  Your Cards
-                </h2>
-
-                <p>
-                  Card numbers are
-                  masked by default.
-                </p>
-              </div>
-
-              <button
-                className="primary-button"
-                onClick={() => {
-                  resetCardForm();
-                  setShowCardForm(
-                    true
-                  );
-                }}
-              >
-                + Add Card
-              </button>
-            </div>
-
-            {showCardForm && (
-              <div className="form-panel">
-                <h3>
-                  {editingCardId
-                    ? "Edit Card"
-                    : "Add Card"}
-                </h3>
-
-                <div className="form-grid">
-                  <div>
-                    <label>
-                      Card Name *
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.name
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            name:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      placeholder="HDFC Regalia"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Bank *
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.bank
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            bank:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      placeholder="HDFC Bank"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Cardholder
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.cardholder
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            cardholder:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Card Type
-                    </label>
-
-                    <select
-                      value={
-                        cardForm.cardType
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            cardType:
-                              e.target
-                                .value as
-                                | "Credit"
-                                | "Debit",
-                          }
-                        )
-                      }
-                    >
-                      <option value="Credit">
-                        Credit
-                      </option>
-
-                      <option value="Debit">
-                        Debit
-                      </option>
-                    </select>
-                  </div>
-
-                  <div className="full">
-                    <label>
-                      Card Number *
-                    </label>
-
-                    <input
-                      value={formatCardNumber(
-                        cardForm.cardNumber
-                      )}
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            cardNumber:
-                              e.target
-                                .value
-                                .replace(
-                                  /\D/g,
-                                  ""
-                                ),
-                          }
-                        )
-                      }
-                      inputMode="numeric"
-                      placeholder="1234 5678 9012 3456"
-                      maxLength={23}
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Expiry Month *
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.expiryMonth
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            expiryMonth:
-                              e.target
-                                .value
-                                .replace(
-                                  /\D/g,
-                                  ""
-                                )
-                                .slice(
-                                  0,
-                                  2
-                                ),
-                          }
-                        )
-                      }
-                      inputMode="numeric"
-                      placeholder="08"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Expiry Year *
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.expiryYear
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            expiryYear:
-                              e.target
-                                .value
-                                .replace(
-                                  /\D/g,
-                                  ""
-                                )
-                                .slice(
-                                  0,
-                                  2
-                                ),
-                          }
-                        )
-                      }
-                      inputMode="numeric"
-                      placeholder="29"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Credit Limit
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.creditLimit
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            creditLimit:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      placeholder="₹200000"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Billing Date
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.billingDate
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            billingDate:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      inputMode="numeric"
-                      placeholder="15"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Payment Due Date
-                    </label>
-
-                    <input
-                      value={
-                        cardForm.paymentDueDate
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            paymentDueDate:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      inputMode="numeric"
-                      placeholder="05"
-                    />
-                  </div>
-
-                  <div className="full">
-                    <label>
-                      Notes
-                    </label>
-
-                    <textarea
-                      value={
-                        cardForm.notes
-                      }
-                      onChange={(e) =>
-                        setCardForm(
-                          {
-                            ...cardForm,
-                            notes:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      placeholder="Optional notes"
-                    />
-                  </div>
-                </div>
-
-                <div className="form-actions">
-                  <button
-                    onClick={
-                      resetCardForm
-                    }
-                  >
-                    Cancel
-                  </button>
-
-                  <button
-                    className="primary-button"
-                    onClick={
-                      saveCard
-                    }
-                    disabled={
-                      loading
-                    }
-                  >
-                    {loading
-                      ? "Saving..."
-                      : editingCardId
-                      ? "Update Card"
-                      : "Save Card"}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="items">
-              {vault.cards.map(
-                (card) => {
-                  const visible =
-                    visibleCards.has(
-                      card.id
-                    );
-
-                  return (
-                    <div
-                      className="vault-item"
-                      key={
-                        card.id
-                      }
-                    >
-                      <div className="item-icon">
-                        💳
-                      </div>
-
-                      <div className="item-main">
-                        <h3>
-                          {
-                            card.name
-                          }
-                        </h3>
-
-                        <span>
-                          {
-                            card.bank
-                          }
-                        </span>
-
-                        <div className="sensitive-value">
-                          {visible
-                            ? formatCardNumber(
-                                card.cardNumber
-                              )
-                            : maskNumber(
-                                card.cardNumber
-                              )}
-
-                          <button
-                            className="icon-button"
-                            onClick={() =>
-                              toggleCardVisibility(
-                                card.id
-                              )
-                            }
-                          >
-                            {visible
-                              ? "🙈"
-                              : "👁"}
-                          </button>
-                        </div>
-
-                        <small>
-                          {card.cardType}
-                          {" • "}
-                          Expires{" "}
-                          {
-                            card.expiryMonth
-                          }
-                          /
-                          {
-                            card.expiryYear
-                          }
-                        </small>
-                      </div>
-
-                      <div className="item-actions">
-                        <button
-                          onClick={() =>
-                            editCard(
-                              card
-                            )
-                          }
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          className="danger-button"
-                          onClick={() =>
-                            deleteCard(
-                              card.id
-                            )
-                          }
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-              )}
-
-              {vault.cards
-                .length ===
-                0 && (
-                <div className="empty-large">
-                  <div>
-                    💳
-                  </div>
-
-                  <h3>
-                    No cards yet
-                  </h3>
-
-                  <p>
-                    Add your first
-                    card to your
-                    encrypted vault.
-                  </p>
-
-                  <button
-                    className="primary-button"
-                    onClick={() => {
-                      resetCardForm();
-                      setShowCardForm(
-                        true
-                      );
-                    }}
-                  >
-                    + Add Card
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {!securityView && view ===
-          "accounts" && (
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>
-                  Bank Accounts
-                </h2>
-
-                <p>
-                  Account numbers are
-                  masked by default.
-                </p>
-              </div>
-
-              <button
-                className="primary-button"
-                onClick={() => {
-                  resetAccountForm();
-                  setShowAccountForm(
-                    true
-                  );
-                }}
-              >
-                + Add Account
-              </button>
-            </div>
-
-            {showAccountForm && (
-              <div className="form-panel">
-                <h3>
-                  {editingAccountId
-                    ? "Edit Bank Account"
-                    : "Add Bank Account"}
-                </h3>
-
-                <div className="form-grid">
-                  <div>
-                    <label>
-                      Bank *
-                    </label>
-
-                    <input
-                      value={
-                        accountForm.bank
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            bank:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      placeholder="HDFC Bank"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Account Holder *
-                    </label>
-
-                    <input
-                      value={
-                        accountForm.accountHolder
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            accountHolder:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Account Number *
-                    </label>
-
-                    <input
-                      type="password"
-                      value={
-                        accountForm.accountNumber
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            accountNumber:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      inputMode="numeric"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      IFSC *
-                    </label>
-
-                    <input
-                      value={
-                        accountForm.ifsc
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            ifsc:
-                              e.target
-                                .value
-                                .toUpperCase(),
-                          }
-                        )
-                      }
-                      placeholder="HDFC0001234"
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      Account Type
-                    </label>
-
-                    <select
-                      value={
-                        accountForm.accountType
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            accountType:
-                              e.target
-                                .value as
-                                | "Savings"
-                                | "Current"
-                                | "Other",
-                          }
-                        )
-                      }
-                    >
-                      <option value="Savings">
-                        Savings
-                      </option>
-
-                      <option value="Current">
-                        Current
-                      </option>
-
-                      <option value="Other">
-                        Other
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label>
-                      Branch
-                    </label>
-
-                    <input
-                      value={
-                        accountForm.branch
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            branch:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                    />
-                  </div>
-
-                  <div>
-                    <label>
-                      UPI ID
-                    </label>
-
-                    <input
-                      value={
-                        accountForm.upiId
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            upiId:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                      placeholder="name@bank"
-                    />
-                  </div>
-
-                  <div className="full">
-                    <label>
-                      Notes
-                    </label>
-
-                    <textarea
-                      value={
-                        accountForm.notes
-                      }
-                      onChange={(e) =>
-                        setAccountForm(
-                          {
-                            ...accountForm,
-                            notes:
-                              e.target
-                                .value,
-                          }
-                        )
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="form-actions">
-                  <button
-                    onClick={
-                      resetAccountForm
-                    }
-                  >
-                    Cancel
-                  </button>
-
-                  <button
-                    className="primary-button"
-                    onClick={
-                      saveBankAccount
-                    }
-                    disabled={
-                      loading
-                    }
-                  >
-                    {loading
-                      ? "Saving..."
-                      : editingAccountId
-                      ? "Update Account"
-                      : "Save Account"}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="items">
-              {vault.bankAccounts.map(
-                (account) => {
-                  const visible =
-                    visibleAccounts.has(
-                      account.id
-                    );
-
-                  return (
-                    <div
-                      className="vault-item"
-                      key={
-                        account.id
-                      }
-                    >
-                      <div className="item-icon">
-                        🏦
-                      </div>
-
-                      <div className="item-main">
-                        <h3>
-                          {
-                            account.bank
-                          }
-                        </h3>
-
-                        <span>
-                          {
-                            account.accountHolder
-                          }
-                        </span>
-
-                        <div className="sensitive-value">
-                          {visible
-                            ? account.accountNumber
-                            : maskNumber(
-                                account.accountNumber
-                              )}
-
-                          <button
-                            className="icon-button"
-                            onClick={() =>
-                              toggleAccountVisibility(
-                                account.id
-                              )
-                            }
-                          >
-                            {visible
-                              ? "🙈"
-                              : "👁"}
-                          </button>
-                        </div>
-
-                        <small>
-                          {
-                            account.accountType
-                          }
-                          {" • "}
-                          {
-                            account.ifsc
-                          }
-                        </small>
-                      </div>
-
-                      <div className="item-actions">
-                        <button
-                          onClick={() =>
-                            editBankAccount(
-                              account
-                            )
-                          }
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          className="danger-button"
-                          onClick={() =>
-                            deleteBankAccount(
-                              account.id
-                            )
-                          }
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-              )}
-
-              {vault
-                .bankAccounts
-                .length ===
-                0 && (
-                <div className="empty-large">
-                  <div>
-                    🏦
-                  </div>
-
-                  <h3>
-                    No bank accounts yet
-                  </h3>
-
-                  <p>
-                    Add your first bank
-                    account to your
-                    encrypted vault.
-                  </p>
-
-                  <button
-                    className="primary-button"
-                    onClick={() => {
-                      resetAccountForm();
-                      setShowAccountForm(
-                        true
-                      );
-                    }}
-                  >
-                    + Add Account
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
+        {page === "dashboard" && <Dashboard vault={vault} onOpen={setPage} />}
+
+        {SECTIONS.filter((s) => s.key === page).map((section) => (
+          <ItemSection
+            key={section.key}
+            section={section}
+            items={vault[section.key]}
+            busy={busy}
+            clipboardClearSeconds={settings.clipboardClearSeconds}
+            onSave={(item) => saveItem(section.key, item)}
+            onDelete={(id) => deleteItem(section.key, id)}
+            notify={notify}
+          />
+        ))}
+
+        {page === "security" && (
+          <SecurityView
+            settings={settings}
+            busy={busy}
+            driveConfigured={driveConfigured}
+            driveConnected={connected}
+            syncing={syncing}
+            onSettings={updateSettings}
+            onChangePassword={changePassword}
+            onExport={exportBackup}
+            onImportFile={importBackup}
+            beforeFilePicker={() => pauseHiddenLock()}
+            onDriveConnect={handleDriveConnect}
+            onDriveDisconnect={handleDriveDisconnect}
+            onDriveSync={() => runSync(true)}
+            onDriveOverwrite={handleDriveOverwrite}
+            onDriveRestore={() => restoreFromDrive(true)}
+            onLock={lockVault}
+          />
         )}
       </main>
     </div>
   );
 }
-
-export default App;

@@ -233,7 +233,9 @@ button:disabled {
   color: white;
 }
 
-.nav-item span {
+.nav-item .nav-count {
+  margin-left: auto;
+
   background: #344054;
 
   border-radius: 20px;
@@ -626,75 +628,6 @@ button:disabled {
 }
 
 /* -----------------------------
-   Responsive
------------------------------ */
-
-@media (max-width: 800px) {
-  .sidebar {
-    width: 200px;
-  }
-
-  .main {
-    padding: 25px;
-  }
-
-  .dashboard-grid,
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .form-grid .full {
-    grid-column: auto;
-  }
-}
-
-@media (max-width: 600px) {
-  .app {
-    display: block;
-  }
-
-  .sidebar {
-    width: 100%;
-
-    padding: 15px;
-  }
-
-  .sidebar nav {
-    flex-direction: row;
-  }
-
-  .nav-item {
-    flex: 1;
-  }
-
-  .lock-button {
-    margin-top: 12px;
-  }
-
-  .main {
-    padding: 18px;
-  }
-
-  .topbar {
-    align-items: flex-start;
-  }
-
-  .vault-item {
-    align-items: flex-start;
-
-    flex-wrap: wrap;
-  }
-
-  .item-actions {
-    width: 100%;
-  }
-}
-
-/* -----------------------------
    Security Settings
 ----------------------------- */
 
@@ -756,4 +689,446 @@ button:disabled {
   margin-bottom: 0;
   color: #93370d;
   font-size: 14px;
+}
+/* -----------------------------
+   Navigation details
+----------------------------- */
+
+.nav-item {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.nav-short {
+  display: none;
+}
+
+.stat-card {
+  border: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.stats-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.due-soon {
+  color: #b42318;
+  font-weight: 600;
+}
+
+/* -----------------------------
+   Banners
+----------------------------- */
+
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.notice-banner {
+  position: fixed;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  z-index: 50;
+
+  width: max-content;
+  max-width: calc(100% - 32px);
+
+  background: #101828;
+  color: white;
+  padding: 11px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+/* -----------------------------
+   Auth extras
+----------------------------- */
+
+.strength {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #667085;
+}
+
+.strength span {
+  height: 5px;
+  flex: 1;
+  border-radius: 5px;
+  background: #eaecf0;
+  position: relative;
+  overflow: hidden;
+}
+
+.strength span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+}
+
+.strength-1 span::after { width: 25%; background: #d92d20; }
+.strength-2 span::after { width: 50%; background: #f79009; }
+.strength-3 span::after { width: 75%; background: #12b76a; }
+.strength-4 span::after { width: 100%; background: #027a48; }
+
+.restore-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #eaecf0;
+}
+
+.restore-options span {
+  font-size: 13px;
+  color: #667085;
+}
+
+.restore-options button {
+  border: 1px solid #d0d5dd;
+  background: white;
+  border-radius: 9px;
+  padding: 11px;
+  font-weight: 500;
+}
+
+/* -----------------------------
+   Items & forms
+----------------------------- */
+
+.search-input {
+  width: 100%;
+  border: 1px solid #d0d5dd;
+  border-radius: 9px;
+  padding: 11px 13px;
+  margin-bottom: 14px;
+  background: white;
+}
+
+.input-with-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.input-with-actions input {
+  flex: 1;
+  min-width: 0;
+}
+
+.input-with-actions button {
+  border: 1px solid #d0d5dd;
+  background: white;
+  border-radius: 9px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.form-panel.compact {
+  max-width: 700px;
+}
+
+.sensitive-value {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.sensitive-label {
+  font-family: system-ui, sans-serif;
+  letter-spacing: 0;
+  font-size: 12px;
+  color: #667085;
+  min-width: 110px;
+}
+
+.sensitive-text {
+  word-break: break-all;
+}
+
+.sensitive-text.multiline {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  letter-spacing: 0;
+  flex-basis: 100%;
+  order: 3;
+  background: #f9fafb;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.item-notes {
+  white-space: pre-wrap;
+  color: #475467;
+  font-size: 14px;
+  margin: 10px 0 0;
+}
+
+.button-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.secondary-button,
+.danger-outline {
+  border: 1px solid #d0d5dd;
+  background: white;
+  border-radius: 9px;
+  padding: 11px 16px;
+  font-weight: 600;
+}
+
+.danger-outline {
+  color: #b42318;
+  border-color: #fecdca;
+}
+
+.panel + .panel {
+  margin-top: 20px;
+}
+
+.panel-header p code,
+.security-warning code {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.switch {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch span {
+  position: absolute;
+  inset: 0;
+  background: #d0d5dd;
+  border-radius: 24px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch span::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  top: 3px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+
+.switch input:checked + span {
+  background: #17202a;
+}
+
+.switch input:checked + span::before {
+  transform: translateX(20px);
+}
+
+.switch input:focus-visible + span {
+  outline: 2px solid #667085;
+  outline-offset: 2px;
+}
+
+/* -----------------------------
+   Responsive
+----------------------------- */
+
+@media (max-width: 1100px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .sidebar {
+    width: 210px;
+  }
+
+  .main {
+    padding: 25px;
+  }
+
+  .dashboard-grid,
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Phones: sidebar becomes a fixed bottom tab bar. */
+@media (max-width: 700px) {
+  .app {
+    display: block;
+  }
+
+  .sidebar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+
+    width: 100%;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+
+    flex-direction: row;
+  }
+
+  .brand,
+  .lock-button,
+  .nav-label,
+  .nav-item .nav-count {
+    display: none;
+  }
+
+  .sidebar nav {
+    flex: 1;
+    flex-direction: row;
+    justify-content: space-around;
+    gap: 2px;
+  }
+
+  .nav-item {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 2px;
+    font-size: 11px;
+  }
+
+  .nav-icon {
+    font-size: 20px;
+  }
+
+  .nav-short {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .main {
+    padding: 16px 16px calc(90px + env(safe-area-inset-bottom));
+  }
+
+  .topbar {
+    margin-bottom: 18px;
+  }
+
+  .topbar h1 {
+    font-size: 24px;
+  }
+
+  .topbar p {
+    font-size: 13px;
+  }
+
+  .panel {
+    padding: 16px;
+    border-radius: 12px;
+  }
+
+  .panel-header {
+    flex-wrap: wrap;
+  }
+
+  .stats-grid {
+    gap: 10px;
+  }
+
+  .stat-card {
+    padding: 14px;
+    gap: 10px;
+  }
+
+  .stat-card strong {
+    font-size: 22px;
+  }
+
+  .stat-icon {
+    font-size: 24px;
+  }
+
+  .form-panel {
+    padding: 14px;
+  }
+
+  .vault-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 14px;
+  }
+
+  .item-icon {
+    font-size: 24px;
+  }
+
+  .item-actions {
+    width: 100%;
+  }
+
+  .item-actions button {
+    flex: 1;
+    padding: 9px;
+  }
+
+  .setting-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .button-row {
+    justify-content: stretch;
+  }
+
+  .button-row button {
+    flex: 1;
+  }
+
+  .auth-container {
+    padding: 16px;
+  }
+
+  .auth-card {
+    padding: 26px 20px;
+  }
+
+  /* 16px inputs stop iOS Safari zooming in on focus. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 700px) {
+  .setting-row .enabled-badge {
+    align-self: flex-start;
+  }
 }

@@ -1,0 +1,274 @@
+import { useRef, useState } from "react";
+import { AUTO_LOCK_OPTIONS, type AutoLockMinutes, type Settings } from "../lib/settings";
+import { formatDateTime } from "../lib/utils";
+
+interface Props {
+  settings: Settings;
+  busy: boolean;
+  driveConfigured: boolean;
+  driveConnected: boolean;
+  syncing: boolean;
+  onSettings: (patch: Partial<Settings>) => void;
+  onChangePassword: (current: string, next: string, confirm: string) => Promise<boolean>;
+  onExport: () => void;
+  onImportFile: (file: File) => void;
+  beforeFilePicker: () => void;
+  onDriveConnect: () => void;
+  onDriveDisconnect: () => void;
+  onDriveSync: () => void;
+  onDriveOverwrite: () => void;
+  onDriveRestore: () => void;
+  onLock: () => void;
+}
+
+export function SecurityView(props: Props) {
+  const { settings } = props;
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function changePassword() {
+    const ok = await props.onChangePassword(current, next, confirm);
+    if (ok) {
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+    }
+  }
+
+  return (
+    <>
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Session</h2>
+            <p>Control how SecureVault protects your unlocked session.</p>
+          </div>
+        </div>
+
+        <div className="security-settings">
+          <div className="setting-row">
+            <div>
+              <strong>Auto-lock</strong>
+              <p>Lock the vault after this long without mouse, keyboard, touch or scroll activity.</p>
+            </div>
+            <select
+              value={settings.autoLockMinutes}
+              onChange={(e) => props.onSettings({ autoLockMinutes: Number(e.target.value) as AutoLockMinutes })}
+            >
+              {AUTO_LOCK_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {m} minute{m === 1 ? "" : "s"}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <strong>Clear clipboard</strong>
+              <p>Wipe copied numbers and passwords from the clipboard after this delay.</p>
+            </div>
+            <select
+              value={settings.clipboardClearSeconds}
+              onChange={(e) => props.onSettings({ clipboardClearSeconds: Number(e.target.value) })}
+            >
+              {[15, 30, 60, 120].map((s) => (
+                <option key={s} value={s}>
+                  {s} seconds
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <strong>Lock when hidden</strong>
+              <p>Locks immediately when you switch tabs, minimise the browser or leave the app on your phone.</p>
+            </div>
+            <span className="enabled-badge">Always on</span>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <strong>Lock now</strong>
+              <p>The Vault Key is held only in memory while unlocked.</p>
+            </div>
+            <button className="primary-button" onClick={props.onLock}>
+              🔒 Lock Vault
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Change master password</h2>
+            <p>Re-wraps your Vault Key with the new password. Your data stays encrypted with the same key.</p>
+          </div>
+        </div>
+
+        <form
+          className="form-panel compact"
+          onSubmit={(e) => {
+            e.preventDefault();
+            changePassword();
+          }}
+        >
+          <input type="text" name="username" value="SecureVault" autoComplete="username" readOnly hidden />
+          <div className="form-grid">
+            <div className="full">
+              <label htmlFor="current-password">Current password</label>
+              <input id="current-password" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
+            </div>
+            <div>
+              <label htmlFor="new-password">New password</label>
+              <input id="new-password" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" placeholder="Minimum 12 characters" />
+            </div>
+            <div>
+              <label htmlFor="confirm-new-password">Confirm new password</label>
+              <input id="confirm-new-password" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
+            </div>
+          </div>
+          <div className="form-actions">
+            <button type="submit" className="primary-button" disabled={props.busy || !current || !next}>
+              {props.busy ? "Working…" : "Change password"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Google Drive sync</h2>
+            <p>Keeps laptop and phone in step. Drive only ever receives the encrypted vault — never your data, password or keys.</p>
+          </div>
+        </div>
+
+        {!props.driveConfigured ? (
+          <div className="security-warning">
+            <strong>Not configured</strong>
+            <p>
+              Set <code>VITE_GOOGLE_CLIENT_ID</code> in <code>securevault/.env.local</code> and restart the app.
+              See the README for the Google Cloud setup steps.
+            </p>
+          </div>
+        ) : (
+          <div className="security-settings">
+            <div className="setting-row">
+              <div>
+                <strong>Status</strong>
+                <p>
+                  {props.driveConnected ? "Connected for this session." : "Not connected."} Last sync:{" "}
+                  {formatDateTime(settings.lastDriveSync)}
+                </p>
+              </div>
+              {props.driveConnected ? (
+                <div className="button-row">
+                  <button className="primary-button" onClick={props.onDriveSync} disabled={props.syncing}>
+                    {props.syncing ? "Syncing…" : "Sync now"}
+                  </button>
+                  <button className="secondary-button" onClick={props.onDriveDisconnect}>
+                    Disconnect
+                  </button>
+                </div>
+              ) : (
+                <button className="primary-button" onClick={props.onDriveConnect} disabled={props.syncing}>
+                  Connect Google Drive
+                </button>
+              )}
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <strong>Sync automatically</strong>
+                <p>Sync after each change and when you unlock, while connected.</p>
+              </div>
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  checked={settings.driveAutoSync}
+                  onChange={(e) => props.onSettings({ driveAutoSync: e.target.checked })}
+                />
+                <span />
+              </label>
+            </div>
+
+            {props.driveConnected && (
+              <div className="setting-row">
+                <div>
+                  <strong>Resolve a mismatch</strong>
+                  <p>Only needed if two devices created separate vaults. Each choice replaces one side completely.</p>
+                </div>
+                <div className="button-row">
+                  <button className="secondary-button" onClick={props.onDriveRestore} disabled={props.syncing}>
+                    Restore from Drive
+                  </button>
+                  <button className="danger-outline" onClick={props.onDriveOverwrite} disabled={props.syncing}>
+                    Overwrite Drive copy
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Encrypted backup</h2>
+            <p>A backup file is just as encrypted as the vault. Keep one somewhere safe in case you lose this device.</p>
+          </div>
+        </div>
+
+        <div className="security-settings">
+          <div className="setting-row">
+            <div>
+              <strong>Export</strong>
+              <p>Download the encrypted vault as a .json file. You need your master password to open it.</p>
+            </div>
+            <button className="primary-button" onClick={props.onExport}>
+              ⬇️ Export backup
+            </button>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <strong>Import</strong>
+              <p>Replace this device's vault with a backup file. The current vault on this device is overwritten.</p>
+            </div>
+            <button
+              className="danger-outline"
+              onClick={() => {
+                props.beforeFilePicker();
+                fileInput.current?.click();
+              }}
+            >
+              ⬆️ Import backup
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) props.onImportFile(file);
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="security-warning">
+          <strong>🔐 Security reminder</strong>
+          <p>Never share your master password. SecureVault does not store it and cannot recover it.</p>
+        </div>
+      </section>
+    </>
+  );
+}
