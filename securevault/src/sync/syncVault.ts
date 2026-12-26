@@ -10,8 +10,8 @@ import { downloadVault, uploadVault } from "./googleDrive";
 export class VaultKeyMismatchError extends Error {
   constructor() {
     super(
-      "The vault in Google Drive was created separately and uses a different key, so it can't be merged. " +
-        "Use “Restore from Drive” to replace this device's vault, or “Overwrite Drive copy” to replace Drive's."
+      "This device and your Google account have two different vaults, so they can't be combined. " +
+        "Open Security → “Two different vaults?” and choose which one to keep."
     );
   }
 }

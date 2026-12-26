@@ -8,121 +8,38 @@
  */
 import { isEncryptedVault, type EncryptedVault } from "../crypto/vaultCrypto";
 
-const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+import { googleConfigured, revokeGoogleToken, signInToGoogle } from "../platform/googleAuth";
+
 const FILE_NAME = "securevault-vault.json";
-const GIS_SRC = "https://accounts.google.com/gsi/client";
 
-export const GOOGLE_CLIENT_ID: string | undefined =
-  import.meta.env.VITE_GOOGLE_CLIENT_ID || undefined;
+export const driveConfigured = googleConfigured;
 
-export const driveConfigured = Boolean(GOOGLE_CLIENT_ID);
+/* ---------- Token handling (memory only) ---------- */
 
-/* ---------- Minimal Google Identity Services types ---------- */
-
-interface TokenResponse {
-  access_token?: string;
-  expires_in?: number;
-  error?: string;
-  error_description?: string;
-}
-
-interface TokenClient {
-  requestAccessToken: (options?: { prompt?: string }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts: {
-        oauth2: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            callback: (response: TokenResponse) => void;
-            error_callback?: (error: { type: string; message?: string }) => void;
-          }) => TokenClient;
-          revoke: (token: string, done?: () => void) => void;
-        };
-      };
-    };
-  }
-}
-
-/* ---------- Token handling ---------- */
-
-let gisPromise: Promise<void> | null = null;
 let token: { value: string; expiresAt: number } | null = null;
-
-function loadGis(): Promise<void> {
-  if (window.google?.accounts) return Promise.resolve();
-
-  gisPromise ??= new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = GIS_SRC;
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      gisPromise = null;
-      reject(new Error("Could not load Google sign-in. Check your connection."));
-    };
-    document.head.appendChild(script);
-  });
-
-  return gisPromise;
-}
 
 export function isDriveConnected(): boolean {
   return token !== null && Date.now() < token.expiresAt;
 }
 
 /**
- * Get an access token via Google's popup. Must be called from a
- * click handler, or the browser blocks the popup. After the first
- * consent the popup closes by itself. Tokens last about an hour.
+ * Sign in to Google for Drive access. On the web this must run from a
+ * click handler (popup blockers). Tokens last about an hour.
  */
 export async function connectDrive(): Promise<void> {
-  if (!GOOGLE_CLIENT_ID) {
-    throw new Error("Google Drive sync is not configured (VITE_GOOGLE_CLIENT_ID).");
-  }
   if (isDriveConnected()) return;
 
-  await loadGis();
-
-  await new Promise<void>((resolve, reject) => {
-    const client = window.google!.accounts.oauth2.initTokenClient({
-      client_id: GOOGLE_CLIENT_ID,
-      scope: SCOPE,
-      callback: (response) => {
-        if (response.error || !response.access_token) {
-          reject(new Error(response.error_description || response.error || "Google sign-in failed."));
-          return;
-        }
-        token = {
-          value: response.access_token,
-          // Refresh a minute early.
-          expiresAt: Date.now() + ((response.expires_in ?? 3600) - 60) * 1000,
-        };
-        resolve();
-      },
-      error_callback: (error) => {
-        reject(new Error(error.type === "popup_closed" ? "Google sign-in was cancelled." : error.message || "Google sign-in failed."));
-      },
-    });
-
-    client.requestAccessToken({ prompt: "" });
-  });
+  const result = await signInToGoogle();
+  token = {
+    value: result.accessToken,
+    // Treat it as expired a minute early.
+    expiresAt: Date.now() + Math.max(result.expiresIn - 60, 30) * 1000,
+  };
 }
 
-/** Forget the token (and revoke it with Google). */
+/** Forget the token and revoke it with Google. */
 export function disconnectDrive(): void {
-  if (token && window.google?.accounts) {
-    window.google.accounts.oauth2.revoke(token.value);
-  }
-  token = null;
-}
-
-/** Drop the in-memory token without revoking (used on lock). */
-export function forgetDriveToken(): void {
+  if (token) void revokeGoogleToken(token.value);
   token = null;
 }
 
@@ -130,7 +47,7 @@ export function forgetDriveToken(): void {
 
 async function driveFetch(url: string, init: RequestInit = {}): Promise<Response> {
   if (!isDriveConnected()) {
-    throw new Error("Not connected to Google Drive.");
+    throw new Error("Please sign in with Google first.");
   }
 
   const response = await fetch(url, {
@@ -140,7 +57,12 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
 
   if (response.status === 401) {
     token = null;
-    throw new Error("Google session expired. Connect again.");
+    throw new Error("Please sign in with Google again to continue syncing.");
+  }
+  if (response.status === 403) {
+    // Access not granted at sign-in, or the Drive API is off in the Cloud project.
+    token = null;
+    throw new Error("SecureVault isn't allowed to use Google Drive. Sign in again and allow access. (Error 403)");
   }
   if (!response.ok) {
     throw new Error(`Google Drive error ${response.status}.`);

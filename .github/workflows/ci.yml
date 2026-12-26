@@ -1,0 +1,42 @@
+# Checks only — nothing is published. SecureVault ships as a desktop
+# installer and an Android APK that you build and install yourself.
+name: CI
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: securevault
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: securevault/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:native
+
+  desktop:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: securevault/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: securevault/src-tauri
+      - run: cargo check --locked

@@ -2,7 +2,7 @@
 // Dependency-free: draws a padlock with anti-aliasing and encodes PNG via zlib.
 // Usage: node scripts/generate-icons.mjs
 import { deflateSync } from "node:zlib";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -88,19 +88,31 @@ function lockColor(u, v, s, aa) {
   return { fg, keyhole };
 }
 
-function draw(size, { scale, rounded }) {
+/**
+ * mask: "rounded" (rounded square), "circle", or "none" (full square).
+ * transparent: no background — only the padlock (Android adaptive foreground).
+ */
+function draw(size, { scale, rounded, mask = rounded ? "rounded" : "none", transparent = false }) {
   const aa = 1.5 / size;
   return png(size, (px, py) => {
     const u = (px + 0.5) / size;
     const v = (py + 0.5) / size;
 
     let alpha = 1;
-    if (rounded) {
-      const d = sdRoundRect(u, v, 0.5, 0.5, 0.5, 0.5, 0.22);
+    if (mask !== "none") {
+      const d =
+        mask === "circle"
+          ? Math.hypot(u - 0.5, v - 0.5) - 0.5
+          : sdRoundRect(u, v, 0.5, 0.5, 0.5, 0.5, 0.22);
       alpha = Math.min(Math.max(0.5 - d / aa, 0), 1);
     }
 
     const { fg, keyhole } = lockColor(u, v, scale, aa);
+    if (transparent) {
+      const col = FG.map((c, i) => c + (ACCENT[i] - c) * keyhole);
+      return [...col.map(Math.round), Math.round(fg * 255)];
+    }
+
     const base = BG.map((c, i) => c + (FG[i] - c) * fg);
     const col = base.map((c, i) => c + (ACCENT[i] - c) * keyhole * fg);
     return [...col.map(Math.round), Math.round(alpha * 255)];
@@ -118,6 +130,28 @@ const files = {
 for (const [name, data] of Object.entries(files)) {
   writeFileSync(join(out, name), data);
   console.log("wrote", name, data.length, "bytes");
+}
+
+// Android launcher icons (only once the Capacitor project exists).
+const androidRes = join(out, "..", "android", "app", "src", "main", "res");
+if (existsSync(androidRes)) {
+  const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+  for (const [name, f] of Object.entries(densities)) {
+    const dir = join(androidRes, `mipmap-${name}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ic_launcher.png"), draw(Math.round(48 * f), { scale: 0.85, mask: "rounded" }));
+    writeFileSync(join(dir, "ic_launcher_round.png"), draw(Math.round(48 * f), { scale: 0.8, mask: "circle" }));
+    // Adaptive foreground: 108dp canvas, artwork inside the central 66dp.
+    writeFileSync(
+      join(dir, "ic_launcher_foreground.png"),
+      draw(Math.round(108 * f), { scale: 0.55, mask: "none", transparent: true })
+    );
+  }
+  writeFileSync(
+    join(androidRes, "values", "ic_launcher_background.xml"),
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#101828</color>\n</resources>\n`
+  );
+  console.log("wrote Android launcher icons");
 }
 
 writeFileSync(

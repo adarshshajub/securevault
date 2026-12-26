@@ -10,25 +10,6 @@ export function formatCardNumber(value: string): string {
   return value.replace(/\D/g, "").replace(/(.{4})/g, "$1 ").trim();
 }
 
-/* ---------- Clipboard ---------- */
-
-let clearTimer: ReturnType<typeof setTimeout> | undefined;
-
-/**
- * Copy a secret and wipe the clipboard after `clearAfterSeconds`,
- * the way password managers do. (Reading the clipboard first to
- * check it is unchanged would trigger a permission prompt.)
- */
-export async function copySecret(value: string, clearAfterSeconds: number): Promise<void> {
-  await navigator.clipboard.writeText(value);
-
-  clearTimeout(clearTimer);
-  clearTimer = setTimeout(() => {
-    // Rejected if the page is not focused; nothing more we can do.
-    navigator.clipboard.writeText("").catch(() => undefined);
-  }, clearAfterSeconds * 1000);
-}
-
 /* ---------- Password generator ---------- */
 
 const CHARSETS = {
@@ -68,17 +49,10 @@ export function generatePassword(length = 20): string {
 
 /* ---------- Encrypted backup files ---------- */
 
-export function downloadEncryptedBackup(vault: EncryptedVault): void {
-  const blob = new Blob([JSON.stringify(vault, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
+/** File name and contents for an encrypted backup. */
+export function encryptedBackupFile(vault: EncryptedVault): { name: string; contents: string } {
   const date = new Date().toISOString().slice(0, 10);
-
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `securevault-backup-${date}.json`;
-  a.click();
-
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { name: `securevault-backup-${date}.json`, contents: JSON.stringify(vault, null, 2) };
 }
 
 export async function readEncryptedBackup(file: File): Promise<EncryptedVault> {

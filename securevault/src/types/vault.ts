@@ -47,6 +47,51 @@ export interface SecureNote extends VaultItemBase {
   content: string;
 }
 
+/** A loan repaid in monthly instalments. Amounts are plain numbers as text. */
+export interface Emi extends VaultItemBase {
+  name: string;
+  lender: string;
+  loanType: string;
+  /** Original loan amount, if known. */
+  principal?: string;
+  /** Yearly interest rate in percent. */
+  interestRate?: string;
+  emiAmount: string;
+  /** Total number of instalments. */
+  months: string;
+  /** Due date of the first instalment (YYYY-MM-DD). */
+  firstDueDate: string;
+  /** Instalments already paid before the loan was added here. */
+  paidBefore?: string;
+  notes?: string;
+}
+
+/** Money lent to someone. */
+export interface Loan extends VaultItemBase {
+  person: string;
+  phone?: string;
+  amount: string;
+  lentOn: string;
+  /** When it should be returned (YYYY-MM-DD). */
+  dueDate?: string;
+  notes?: string;
+}
+
+/**
+ * An EMI instalment paid, or a repayment received on a loan. Kept as
+ * separate items so payments recorded on two devices both survive a merge.
+ */
+export interface Payment extends VaultItemBase {
+  /** The Emi or Loan this belongs to. */
+  parentId: string;
+  amount: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** EMI payments only: which instalment (1-based). */
+  instalment?: string;
+  note?: string;
+}
+
 /** Records a deletion so sync does not resurrect the item. */
 export interface Tombstone {
   id: string;
@@ -61,6 +106,9 @@ export interface VaultData {
   bankAccounts: BankAccount[];
   credentials: Credential[];
   secureNotes: SecureNote[];
+  emis: Emi[];
+  loans: Loan[];
+  payments: Payment[];
   tombstones: Tombstone[];
 }
 
@@ -68,13 +116,19 @@ export type CollectionKey =
   | "cards"
   | "bankAccounts"
   | "credentials"
-  | "secureNotes";
+  | "secureNotes"
+  | "emis"
+  | "loans"
+  | "payments";
 
 export const COLLECTION_KEYS: CollectionKey[] = [
   "cards",
   "bankAccounts",
   "credentials",
   "secureNotes",
+  "emis",
+  "loans",
+  "payments",
 ];
 
 export function createEmptyVault(): VaultData {
@@ -88,6 +142,9 @@ export function createEmptyVault(): VaultData {
     bankAccounts: [],
     credentials: [],
     secureNotes: [],
+    emis: [],
+    loans: [],
+    payments: [],
     tombstones: [],
   };
 }
@@ -108,6 +165,8 @@ export function normalizeVault(
     }));
 
   return {
+    // Keep anything a newer app version added, so syncing never drops it.
+    ...raw,
     version: 1,
     createdAt: raw.createdAt ?? fallback,
     updatedAt: fallback,
@@ -115,6 +174,9 @@ export function normalizeVault(
     bankAccounts: stamp(raw.bankAccounts),
     credentials: stamp(raw.credentials),
     secureNotes: stamp(raw.secureNotes),
+    emis: stamp(raw.emis),
+    loans: stamp(raw.loans),
+    payments: stamp(raw.payments),
     tombstones: raw.tombstones ?? [],
   };
 }

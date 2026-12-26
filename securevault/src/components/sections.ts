@@ -3,9 +3,12 @@ import type {
   Card,
   CollectionKey,
   Credential,
+  Emi,
+  Loan,
   SecureNote,
   VaultData,
 } from "../types/vault";
+import { calculateEmi, isDate } from "../lib/money";
 import { formatCardNumber, maskNumber } from "../lib/utils";
 
 export interface FieldDef {
@@ -14,7 +17,7 @@ export interface FieldDef {
   required?: boolean;
   /** Masked in forms and lists; revealed/copied on demand. */
   secret?: boolean;
-  kind?: "text" | "textarea" | "select" | "numeric";
+  kind?: "text" | "textarea" | "select" | "numeric" | "money" | "date";
   options?: string[];
   full?: boolean;
   placeholder?: string;
@@ -28,8 +31,11 @@ export interface FieldDef {
   generator?: boolean;
 }
 
+/** Collections that have their own page (payments live inside their parent). */
+export type SectionKey = Exclude<CollectionKey, "payments">;
+
 export interface SectionDef {
-  key: CollectionKey;
+  key: SectionKey;
   title: string;
   singular: string;
   icon: string;
@@ -41,9 +47,17 @@ export interface SectionDef {
   /** Fields listed on the item row as copyable secrets. */
   shownSecrets: string[];
   validate?: (form: Record<string, string>) => string | null;
+  /** Fill in derived values just before validation. */
+  prepare?: (form: Record<string, string>) => Record<string, string>;
 }
 
 const digits = (max: number) => (v: string) => v.replace(/\D/g, "").slice(0, max);
+
+/** Keep digits and one decimal point (at most two decimals). */
+const money = (v: string) => {
+  const [whole, ...rest] = v.replace(/[^\d.]/g, "").split(".");
+  return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
+};
 
 export const SECTIONS: SectionDef[] = [
   {
@@ -151,14 +165,72 @@ export const SECTIONS: SectionDef[] = [
     secondary: (i) => `${i.content.split("\n").length} line(s)`,
     shownSecrets: ["content"],
   },
+  {
+    key: "emis",
+    title: "EMIs",
+    singular: "EMI",
+    icon: "📅",
+    hint: "Track loan instalments: what is due next and how much is left.",
+    fields: [
+      { key: "name", label: "What is it for?", required: true, placeholder: "Car loan" },
+      { key: "lender", label: "Bank / lender", required: true, placeholder: "HDFC Bank" },
+      { key: "loanType", label: "Type", kind: "select", options: ["Home", "Vehicle", "Personal", "Education", "Gold", "Shopping", "Other"] },
+      { key: "principal", label: "Loan amount (₹)", kind: "money", placeholder: "500000", parse: money },
+      { key: "interestRate", label: "Interest rate (% per year)", kind: "money", placeholder: "9.5", parse: money },
+      { key: "months", label: "Number of EMIs (months)", required: true, kind: "numeric", placeholder: "36", parse: digits(3) },
+      { key: "emiAmount", label: "EMI per month (₹)", kind: "money", placeholder: "Leave blank to calculate", parse: money },
+      { key: "firstDueDate", label: "First EMI date", required: true, kind: "date" },
+      { key: "paidBefore", label: "EMIs already paid", kind: "numeric", placeholder: "0", parse: digits(3) },
+      { key: "notes", label: "Notes", kind: "textarea", full: true },
+    ],
+    primary: (i) => i.name,
+    secondary: (i) => `${i.lender} • ${i.loanType}`,
+    shownSecrets: [],
+    prepare: (f) => {
+      if (Number(f.emiAmount) > 0 || !(Number(f.principal) > 0)) return f;
+      const emi = calculateEmi(Number(f.principal), Number(f.interestRate) || 0, Number(f.months));
+      return { ...f, emiAmount: emi > 0 ? String(emi) : "" };
+    },
+    validate: (f) => {
+      if (!(Number(f.months) >= 1)) return "Number of EMIs must be at least 1.";
+      if (!(Number(f.emiAmount) > 0)) return "Enter the EMI per month, or the loan amount so it can be calculated.";
+      if (!isDate(f.firstDueDate)) return "Choose a valid first EMI date.";
+      if (Number(f.paidBefore) > Number(f.months)) return "EMIs already paid can't be more than the number of EMIs.";
+      return null;
+    },
+  },
+  {
+    key: "loans",
+    title: "Money Lent",
+    singular: "Money Lent",
+    icon: "🤝",
+    hint: "Who owes you money, how much has come back and what is still pending.",
+    fields: [
+      { key: "person", label: "Given to", required: true, placeholder: "Ravi" },
+      { key: "phone", label: "Phone", placeholder: "98765 43210" },
+      { key: "amount", label: "Amount (₹)", required: true, kind: "money", placeholder: "10000", parse: money },
+      { key: "lentOn", label: "Given on", required: true, kind: "date" },
+      { key: "dueDate", label: "Expected back by", kind: "date" },
+      { key: "notes", label: "Notes", kind: "textarea", full: true },
+    ],
+    primary: (i) => i.person,
+    secondary: (i) => i.phone || "Money lent",
+    shownSecrets: [],
+    validate: (f) => {
+      if (!(Number(f.amount) > 0)) return "Enter the amount you gave.";
+      if (!isDate(f.lentOn)) return "Choose the date you gave the money.";
+      if (f.dueDate && f.dueDate < f.lentOn) return "The return date can't be before the date you gave the money.";
+      return null;
+    },
+  },
 ];
 
-export function sectionFor(key: CollectionKey): SectionDef {
+export function sectionFor(key: SectionKey): SectionDef {
   return SECTIONS.find((s) => s.key === key)!;
 }
 
-export type AnyItem = Card | BankAccount | Credential | SecureNote;
+export type AnyItem = Card | BankAccount | Credential | SecureNote | Emi | Loan;
 
-export function itemsOf(vault: VaultData, key: CollectionKey): AnyItem[] {
+export function itemsOf(vault: VaultData, key: SectionKey): AnyItem[] {
   return vault[key];
 }

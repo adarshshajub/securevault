@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal permissions: core only. The opener and dialog plugins are used from Rust, not exposed to the web app.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

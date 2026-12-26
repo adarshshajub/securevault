@@ -10,9 +10,11 @@ import {
   type EncryptedVault,
 } from "./crypto/vaultCrypto";
 import { loadEncryptedVault, saveEncryptedVault } from "./storage/vaultStorage";
-import { createEmptyVault, type CollectionKey, type VaultData } from "./types/vault";
+import { createEmptyVault, type CollectionKey, type Emi, type Loan, type Payment, type VaultData } from "./types/vault";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
-import { downloadEncryptedBackup, readEncryptedBackup } from "./lib/utils";
+import { encryptedBackupFile, readEncryptedBackup } from "./lib/utils";
+import { onAppBackground } from "./platform";
+import { saveTextFile } from "./platform/files";
 import { mergeVaults } from "./lib/merge";
 import {
   connectDrive,
@@ -28,18 +30,36 @@ import { AuthScreen } from "./components/AuthScreen";
 import { Dashboard } from "./components/Dashboard";
 import { ItemSection } from "./components/ItemSection";
 import { SecurityView } from "./components/SecurityView";
-import { SECTIONS, sectionFor } from "./components/sections";
+import { SECTIONS, type AnyItem, type SectionKey } from "./components/sections";
+import { EmiDetails, EmiSummary, LoanDetails, LoanSummary } from "./components/Trackers";
+import { emiStatus, loanStatus } from "./lib/money";
 
-type Page = "dashboard" | CollectionKey | "security";
+type Page = "dashboard" | SectionKey | "security";
 
-const NAV: { page: Page; icon: string; label: string; short: string }[] = [
+interface NavItem {
+  page: Page;
+  icon: string;
+  label: string;
+  short: string;
+}
+
+/** Always visible, including on the phone's bottom bar. */
+const PRIMARY_NAV: NavItem[] = [
   { page: "dashboard", icon: "🏠", label: "Dashboard", short: "Home" },
   { page: "cards", icon: "💳", label: "Cards", short: "Cards" },
+  { page: "emis", icon: "📅", label: "EMIs", short: "EMIs" },
+  { page: "loans", icon: "🤝", label: "Money Lent", short: "Lent" },
+];
+
+/** Behind "More" on phones. */
+const SECONDARY_NAV: NavItem[] = [
   { page: "bankAccounts", icon: "🏦", label: "Bank Accounts", short: "Banks" },
   { page: "credentials", icon: "🔑", label: "Banking Logins", short: "Logins" },
   { page: "secureNotes", icon: "📝", label: "Secure Notes", short: "Notes" },
   { page: "security", icon: "⚙️", label: "Security", short: "Security" },
 ];
+
+const NAV = [...PRIMARY_NAV, ...SECONDARY_NAV];
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -61,6 +81,9 @@ export default function App() {
   const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
 
   const [page, setPage] = useState<Page>("dashboard");
+  const [moreOpen, setMoreOpen] = useState(false);
+  /** Signed in during setup, but that Google account has no vault yet. */
+  const [newGoogleAccount, setNewGoogleAccount] = useState(false);
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -130,6 +153,7 @@ export default function App() {
     clearTimeout(syncTimer.current);
     commit(encryptedRef.current, null, null);
     setPage("dashboard");
+    setMoreOpen(false);
     setError("");
   }, [commit]);
 
@@ -160,7 +184,17 @@ export default function App() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
 
+    // Android: the native pause event (switching apps, screen off).
+    let removeBackground: () => void = () => undefined;
+    let disposed = false;
+    onAppBackground(onPageHide).then((remove) => {
+      if (disposed) remove();
+      else removeBackground = remove;
+    });
+
     return () => {
+      disposed = true;
+      removeBackground();
       clearInterval(timer);
       ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, onActivity));
       document.removeEventListener("visibilitychange", onVisibility);
@@ -182,7 +216,7 @@ export default function App() {
       if (!enc || !data || !key || syncInFlight.current) return;
       if (!isDriveConnected()) {
         setDriveConnected(false);
-        if (manual) setError("Google session expired. Connect Google Drive again.");
+        if (manual) setError("Please sign in with Google again to continue syncing.");
         return;
       }
 
@@ -236,15 +270,21 @@ export default function App() {
     scheduleSyncRef.current = scheduleSync;
   }, [scheduleSync]);
 
+  async function signIn() {
+    await connectDrive();
+    setDriveConnected(true);
+    // First time on this device: signing in is all it takes to stay in sync.
+    if (!settingsRef.current.lastDriveSync) updateSettings({ driveAutoSync: true });
+  }
+
   async function handleDriveConnect() {
     setError("");
     pauseHiddenLock();
     try {
-      await connectDrive();
-      setDriveConnected(true);
+      await signIn();
       await runSync(true);
     } catch (err) {
-      setError(errorMessage(err, "Could not connect to Google Drive."));
+      setError(errorMessage(err, "Could not sign in with Google."));
     } finally {
       pauseHiddenLock(2_000);
     }
@@ -253,7 +293,7 @@ export default function App() {
   function handleDriveDisconnect() {
     disconnectDrive();
     setDriveConnected(false);
-    notify("Disconnected from Google Drive.");
+    notify("Signed out of Google. Your vault is still on this device.");
   }
 
   async function handleDriveOverwrite() {
@@ -285,11 +325,11 @@ export default function App() {
     setBusy(true);
     pauseHiddenLock();
     try {
-      if (!isDriveConnected()) await connectDrive();
-      setDriveConnected(true);
+      await signIn();
       const remote = await downloadVault();
       if (!remote) {
-        setError("There is no SecureVault backup in this Google account yet.");
+        if (encryptedRef.current) setError("There is no SecureVault data in this Google account yet.");
+        else setNewGoogleAccount(true);
         return;
       }
       await saveEncryptedVault(remote);
@@ -327,6 +367,8 @@ export default function App() {
       await saveEncryptedVault(enc);
       commit(enc, data, key);
       requestPersistentStorage();
+      // Only when they signed in here and that account was empty.
+      if (newGoogleAccount && isDriveConnected()) setTimeout(() => runSync(false), 0);
     } catch (err) {
       console.error(err);
       setError("Unable to create the vault.");
@@ -377,7 +419,11 @@ export default function App() {
     scheduleSync();
   }
 
-  async function saveItem(collection: CollectionKey, item: Record<string, string> & { id: string }) {
+  async function saveItem(
+    collection: CollectionKey,
+    item: Record<string, string> & { id: string },
+    message: string
+  ) {
     const current = vaultRef.current;
     if (!current) throw new Error("Vault is locked.");
 
@@ -390,26 +436,34 @@ export default function App() {
     setBusy(true);
     try {
       await persist({ ...current, [collection]: updated, updatedAt: now });
-      notify(`${sectionFor(collection).singular} saved.`);
+      notify(message);
     } finally {
       setBusy(false);
     }
   }
 
-  async function deleteItem(collection: CollectionKey, id: string) {
+  async function deleteItem(collection: CollectionKey, id: string, message: string) {
     const current = vaultRef.current;
     if (!current) return;
 
     const now = new Date().toISOString();
+    // Deleting an EMI or loan also deletes the payments recorded on it.
+    const removed = new Set([id, ...current.payments.filter((p) => p.parentId === id).map((p) => p.id)]);
+    const next: VaultData = {
+      ...current,
+      [collection]: (current[collection] as { id: string }[]).filter((i) => i.id !== id),
+      tombstones: [
+        ...current.tombstones.filter((t) => !removed.has(t.id)),
+        ...[...removed].map((r) => ({ id: r, deletedAt: now })),
+      ],
+      updatedAt: now,
+    };
+    next.payments = next.payments.filter((p) => !removed.has(p.id));
+
     setBusy(true);
     try {
-      await persist({
-        ...current,
-        [collection]: (current[collection] as { id: string }[]).filter((i) => i.id !== id),
-        tombstones: [...current.tombstones.filter((t) => t.id !== id), { id, deletedAt: now }],
-        updatedAt: now,
-      });
-      notify(`${sectionFor(collection).singular} deleted.`);
+      await persist(next);
+      notify(message);
     } catch (err) {
       setError(errorMessage(err, "Unable to delete."));
     } finally {
@@ -478,10 +532,18 @@ export default function App() {
     }
   }
 
-  function exportBackup() {
-    if (encryptedRef.current) {
-      downloadEncryptedBackup(encryptedRef.current);
-      notify("Encrypted backup downloaded.");
+  async function exportBackup() {
+    if (!encryptedRef.current) return;
+    const file = encryptedBackupFile(encryptedRef.current);
+    // The save dialog / share sheet may hide the app briefly.
+    pauseHiddenLock();
+    try {
+      const where = await saveTextFile(file.name, file.contents);
+      if (where) notify(`${where}.`);
+    } catch (err) {
+      setError(errorMessage(err, "Could not save the backup."));
+    } finally {
+      pauseHiddenLock(2_000);
     }
   }
 
@@ -514,6 +576,7 @@ export default function App() {
           onCreate={createVault}
           onUnlock={unlockVault}
           onImportFile={importBackup}
+          newGoogleAccount={newGoogleAccount}
           onRestoreFromDrive={() => restoreFromDrive(false)}
           beforeFilePicker={() => pauseHiddenLock()}
         />
@@ -524,6 +587,59 @@ export default function App() {
   const current = NAV.find((n) => n.page === page)!;
   const connected = driveConnected && isDriveConnected();
 
+  const navButton = (item: NavItem) => {
+    const count = item.page !== "dashboard" && item.page !== "security" ? vault[item.page].length : null;
+    return (
+      <button
+        key={item.page}
+        className={page === item.page ? "nav-item active" : "nav-item"}
+        aria-current={page === item.page ? "page" : undefined}
+        aria-label={count !== null ? `${item.label} (${count})` : item.label}
+        onClick={() => {
+          setPage(item.page);
+          setMoreOpen(false);
+          setError("");
+        }}
+      >
+        <span className="nav-icon">{item.icon}</span>
+        <span className="nav-label">{item.label}</span>
+        <span className="nav-short">{item.short}</span>
+        {count !== null && <span className="nav-count">{count}</span>}
+      </button>
+    );
+  };
+
+  const tracker = {
+    payments: vault.payments,
+    busy,
+    onAddPayment: (payment: Payment) =>
+      saveItem("payments", payment as unknown as Record<string, string> & { id: string }, "Payment recorded."),
+    onRemovePayment: (id: string) => deleteItem("payments", id, "Payment removed."),
+  };
+
+  /** Payment tracking added to the EMI and Money Lent pages. */
+  const trackerProps = (key: SectionKey) => {
+    if (key === "emis") {
+      // Soonest due first, finished ones last.
+      const order = (i: AnyItem) => emiStatus(i as Emi, vault.payments).next?.dueDate ?? "9999";
+      return {
+        summary: <EmiSummary emis={vault.emis} payments={vault.payments} />,
+        renderDetails: (i: AnyItem) => <EmiDetails emi={i as Emi} {...tracker} />,
+        compare: (a: AnyItem, b: AnyItem) => order(a).localeCompare(order(b)),
+      };
+    }
+    if (key === "loans") {
+      const order = (i: AnyItem) =>
+        loanStatus(i as Loan, vault.payments).settled ? "9999" : (i as Loan).dueDate || "9998";
+      return {
+        summary: <LoanSummary loans={vault.loans} payments={vault.payments} />,
+        renderDetails: (i: AnyItem) => <LoanDetails loan={i as Loan} {...tracker} />,
+        compare: (a: AnyItem, b: AnyItem) => order(a).localeCompare(order(b)),
+      };
+    }
+    return {};
+  };
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -532,26 +648,16 @@ export default function App() {
         </div>
 
         <nav aria-label="Main">
-          {NAV.map((item) => {
-            const count = item.page !== "dashboard" && item.page !== "security" ? vault[item.page].length : null;
-            return (
-              <button
-                key={item.page}
-                className={page === item.page ? "nav-item active" : "nav-item"}
-                aria-current={page === item.page ? "page" : undefined}
-                aria-label={count !== null ? `${item.label} (${count})` : item.label}
-                onClick={() => {
-                  setPage(item.page);
-                  setError("");
-                }}
-              >
-                <span className="nav-icon">{item.icon}</span>
-                <span className="nav-label">{item.label}</span>
-                <span className="nav-short">{item.short}</span>
-                {count !== null && <span className="nav-count">{count}</span>}
-              </button>
-            );
-          })}
+          {PRIMARY_NAV.map(navButton)}
+          <button
+            className={moreOpen || SECONDARY_NAV.some((n) => n.page === page) ? "nav-item nav-more active" : "nav-item nav-more"}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            <span className="nav-icon">☰</span>
+            <span className="nav-short">More</span>
+          </button>
+          <div className={moreOpen ? "nav-secondary open" : "nav-secondary"}>{SECONDARY_NAV.map(navButton)}</div>
         </nav>
 
         <button className="lock-button" onClick={lockVault}>
@@ -565,12 +671,22 @@ export default function App() {
             <h1>{current.label}</h1>
             <p>
               Stored on this device, encrypted.
-              {connected && (syncing ? " Syncing…" : " Google Drive connected.")}
             </p>
           </div>
-          <button className="lock-small" onClick={lockVault}>
-            🔒 Lock
-          </button>
+          <div className="topbar-actions">
+            {driveConfigured && (
+              <button
+                className="lock-small"
+                disabled={syncing}
+                onClick={connected ? () => runSync(true) : handleDriveConnect}
+              >
+                {syncing ? "☁️ Syncing…" : connected ? "☁️ Sync now" : "☁️ Sign in to sync"}
+              </button>
+            )}
+            <button className="lock-small" onClick={lockVault}>
+              🔒 Lock
+            </button>
+          </div>
         </header>
 
         {banners}
@@ -592,9 +708,10 @@ export default function App() {
             items={vault[section.key]}
             busy={busy}
             clipboardClearSeconds={settings.clipboardClearSeconds}
-            onSave={(item) => saveItem(section.key, item)}
-            onDelete={(id) => deleteItem(section.key, id)}
+            onSave={(item) => saveItem(section.key, item, `${section.singular} saved.`)}
+            onDelete={(id) => deleteItem(section.key, id, `${section.singular} deleted.`)}
             notify={notify}
+            {...trackerProps(section.key)}
           />
         ))}
 
