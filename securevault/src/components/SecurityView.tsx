@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { AUTO_LOCK_OPTIONS, type AutoLockMinutes, type Settings } from "../lib/settings";
 import { formatDateTime } from "../lib/utils";
+import { missingConfigHint } from "../platform/googleAuth";
 
 interface Props {
   settings: Settings;
@@ -151,10 +152,7 @@ export function SecurityView(props: Props) {
         {!props.driveConfigured ? (
           <div className="security-warning">
             <strong>Not configured</strong>
-            <p>
-              Set <code>VITE_GOOGLE_CLIENT_ID</code> in <code>securevault/.env.local</code> and restart the app.
-              See the README for the Google Cloud setup steps.
-            </p>
+            <p>{missingConfigHint()} See the README for the Google Cloud setup steps.</p>
           </div>
         ) : (
           <div className="security-settings">

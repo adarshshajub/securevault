@@ -1,16 +1,23 @@
 # SecureVault
 
 A personal, zero-knowledge vault for confidential financial information —
-cards, bank accounts, banking logins and secure notes — usable from a laptop
-and a phone **without any backend server holding your data**.
+cards, bank accounts, banking logins and secure notes — as a **Windows
+desktop app** and an **Android app**, kept in sync through your own Google
+Drive. There is no server and nothing is hosted on the internet.
 
-Everything is encrypted in the browser with a key derived from your master
+Everything is encrypted on the device with a key derived from your master
 password. Only ciphertext is ever written to storage, to backup files or to
 Google Drive.
 
-> **Status:** feature-complete for the current requirements (Phase 2).
-> Installable as a PWA on laptop and phone, with optional encrypted
-> Google Drive sync.
+```
+ Windows app (Tauri)                               Android app (Capacitor)
+ bundled UI, no web server                         bundled UI, installed APK
+        │                                                    │
+        └────►  Google Drive · hidden app folder  ◄──────────┘
+                (encrypted vault file only)
+```
+
+> **Status:** Phase 3 — desktop and Android apps. iOS is planned for a later phase.
 
 ---
 
@@ -27,37 +34,34 @@ Google Drive.
   never stored and there is no recovery.
 
 **Vault items**
-- **Cards** — number, expiry, type, limit, billing and due days, notes.
-  CVVs are deliberately not stored.
-- **Bank accounts** — account number, IFSC, type, branch, UPI ID, notes.
-- **Banking logins** — net-banking/app username, password, PIN/MPIN, URL,
-  with a cryptographically random password generator.
-- **Secure notes** — free-form confidential text.
-- Masked by default, per-item Show/Hide, search, edit, delete with confirm.
+- **Cards**, **bank accounts**, **banking logins** (with a random password
+  generator) and **secure notes**. CVVs are deliberately not stored.
+- Masked by default, Show/Hide, search, edit, delete with confirm.
 - **Copy to clipboard** with automatic clipboard wipe (15–120 s).
-- Dashboard: item counts, **upcoming credit-card payment days**, cards
-  expiring within two months.
+- Dashboard: item counts, upcoming credit-card payment days, cards expiring soon.
 
 **Locking**
-- Auto-lock after 1 / 5 / 10 / 15 / 30 minutes of inactivity (survives laptop
-  sleep and tab throttling).
-- Locks immediately when the tab is hidden, the app is backgrounded or the
-  page is closed.
-- Settings persist across reloads (non-secret preferences in `localStorage`).
+- Auto-lock after 1 / 5 / 10 / 15 / 30 minutes of inactivity.
+- Locks immediately when the app is minimised (desktop), sent to the
+  background (Android) or closed. Settings persist across restarts.
 
-**Storage, backup & sync**
-- Encrypted vault in **IndexedDB**; asks the browser for persistent storage.
-- **Export / import encrypted backup** (`.json`, still needs the master password).
+**Backup & sync**
+- **Export / import encrypted backup** (`.json`; needs the master password).
+  Desktop uses a native *Save as* dialog; Android uses the share sheet.
 - **Google Drive sync** in the hidden `appDataFolder` (`drive.appdata` scope):
-  downloads Drive's copy, decrypts and **merges item-by-item on the device**
-  (newest edit wins, deletions tracked), re-encrypts and uploads. Master-password
-  changes propagate to the other device. Drive never receives plaintext or keys.
-- **Restore from Google Drive** or from a backup file on a new device.
+  download → decrypt → **merge item-by-item on the device** (newest edit wins,
+  deletions tracked) → re-encrypt → upload. Password changes propagate.
+- **Restore from Google Drive** on a new device.
+- Google sign-in is per session; the access token lives in memory only.
 
-**Mobile / PWA**
-- Responsive layout with a bottom tab bar on phones, safe-area aware.
-- Installable (manifest, icons, service worker); works fully offline.
-- GitHub Pages deploy workflow for HTTPS hosting.
+**Platform hardening**
+- **Desktop:** UI bundled in the executable (no localhost server), strict
+  Content Security Policy, only core Tauri permissions exposed to the UI.
+  Google sign-in uses the system browser with PKCE and a one-time
+  `127.0.0.1` callback that closes immediately.
+- **Android:** screenshots and screen recording blocked (`FLAG_SECURE`),
+  hidden in the recent-apps view, excluded from Android cloud backup and
+  device transfer, WebView debugging off, native Google sign-in.
 
 ---
 
@@ -65,161 +69,185 @@ Google Drive.
 
 | Technology | Purpose |
 |---|---|
-| React 19 + TypeScript | Frontend application |
-| Vite 8 + `vite-plugin-pwa` | Dev server, build, service worker & manifest |
-| CSS | UI styling |
-| Argon2id (`hash-wasm`) | Password-based key derivation |
-| AES-256-GCM (Web Crypto API) | Data and key encryption |
-| IndexedDB | Local encrypted storage |
-| Google Identity Services + Drive REST API | Encrypted sync |
-| Vitest + `fake-indexeddb` | Unit tests |
-| Oxlint + ESLint | Linting |
+| React 19 + TypeScript + Vite 8 | Shared app for all platforms |
+| Tauri 2 (Rust, WebView2) | Windows desktop app |
+| Capacitor 9 | Android app |
+| Argon2id (`hash-wasm`) + AES-256-GCM (Web Crypto) | Encryption |
+| IndexedDB | Local encrypted storage (inside each app) |
+| Google Drive REST API | Encrypted sync |
+| Vitest, Oxlint, ESLint | Tests and linting |
 
 ---
 
-## Getting started
+## Prerequisites (one time)
 
-Requires Node.js 22.12+.
+| For | Install |
+|---|---|
+| Everything | Node.js 22.12+ |
+| Desktop app | Rust (`rustup`, MSVC toolchain), Visual Studio C++ Build Tools, WebView2 (built into Windows 11) |
+| Android app | **Current Android Studio** (bundles JDK 21), then *SDK Manager → Android SDK Platform 37* |
 
 ```bash
 cd securevault
 npm install
-npm run dev          # http://localhost:5173
 ```
+
+---
+
+## Google Cloud setup (for Drive sync)
+
+All client IDs must be in the **same Google Cloud project** — Drive's hidden
+app folder is shared only within one project, which is how the laptop and
+phone see the same vault.
+
+1. [Google Cloud Console](https://console.cloud.google.com/) → create a project
+   → **APIs & Services → Library → Google Drive API → Enable**.
+2. **OAuth consent screen**: External; add yourself as a **test user**; add the
+   scope `https://www.googleapis.com/auth/drive.appdata`.
+3. **Credentials → Create credentials → OAuth client ID**, three times:
+
+   | Type | Settings | Used by |
+   |---|---|---|
+   | **Web application** | Authorized JavaScript origin: `http://localhost:5173` | Browser dev mode **and** the Android app (as `webClientId`) |
+   | **Desktop app** | — | Windows app |
+   | **Android** | Package name `com.securevault.app`; SHA-1 of your release key (see below) | Android app |
+
+4. Copy `securevault/.env.example` to `securevault/.env.local` and fill in the
+   Web client ID and the Desktop client ID + secret. Rebuild the apps after
+   changing it — the values are compiled in.
+
+Get the Android SHA-1 from your release key:
+
+```powershell
+keytool -list -v -keystore securevault\android\securevault-release.jks -alias securevault
+```
+
+Google may show "Google hasn't verified this app" while the project is in
+testing mode — expected for a personal app; continue as the test user.
+
+---
+
+## Windows desktop app
+
+```bash
+npm run desktop:dev     # development window with hot reload
+npm run desktop:build   # installer
+```
+
+Installers are written to `securevault/src-tauri/target/release/bundle/`:
+`msi/SecureVault_0.1.0_x64_en-US.msi` and `nsis/SecureVault_0.1.0_x64-setup.exe`.
+Run either one; SecureVault then appears in the Start menu. The installer is
+not code-signed, so Windows SmartScreen shows "unknown publisher" the first
+time (More info → Run anyway).
+
+---
+
+## Android app
+
+**Signing key:** `android/securevault-release.jks` and `android/keystore.properties`
+hold the release key and its password. They are git-ignored — **back both up
+somewhere safe**. Every update must be signed with the same key, or Android
+refuses to install it over the old version.
+
+```bash
+npm run android:apk     # build web files, sync, and build a signed release APK
+npm run android:open    # or open the project in Android Studio
+```
+
+The APK is `securevault/android/app/build/outputs/apk/release/app-release.apk`.
+
+Install it on the phone:
+1. Copy the APK to the phone (USB, or upload it to your own Google Drive and open it there).
+2. Open it → allow **Install unknown apps** for that app when asked → Install.
+3. Or with USB debugging on: `adb install -r app\build\outputs\apk\release\app-release.apk`.
+
+To update later, build a new APK and install it over the old one — the vault
+stays on the phone.
+
+---
+
+## Moving your existing vault
+
+The browser vault you used at `localhost:5173` lives in that browser's
+storage; the apps have their own. Move it once with either:
+- **Drive:** in the browser, Security → Connect Google Drive → Sync now; then in
+  each app, *Restore from Google Drive* and unlock with the same password.
+- **Backup file:** browser → Security → Export backup; app → *Import encrypted backup*.
+
+---
+
+## Development
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Dev server on `localhost` |
-| `npm run dev:phone` | Dev server over **HTTPS on your LAN** (self-signed) for phone testing |
+| `npm run dev` | Shared UI in the browser at `localhost:5173` |
 | `npm test` | Unit tests (crypto, merge, storage, utilities) |
 | `npm run lint` | Oxlint, then ESLint |
-| `npm run build` | Type-check + production build with service worker into `dist/` |
-| `npm run preview` | Serve the production build locally |
-| `npm run icons` | Regenerate PWA icons |
+| `npm run build` | Browser build (with service worker) |
+| `npm run build:native` | Build packaged into the apps (no service worker) |
+| `npm run desktop:dev` / `desktop:build` | Windows app |
+| `npm run android:sync` / `android:apk` / `android:open` | Android app |
+| `npm run icons` | Regenerate app icons |
 
-> Web Crypto only works in a **secure context** (HTTPS or `localhost`), which
-> is why the phone needs `dev:phone` or a hosted HTTPS build.
-
----
-
-## Google Drive sync setup (optional)
-
-Without this the app works fully; the Drive options are just hidden.
-
-1. In [Google Cloud Console](https://console.cloud.google.com/) create a project
-   and **enable the Google Drive API**.
-2. **OAuth consent screen**: External, add yourself as a test user, and add
-   the scope `https://www.googleapis.com/auth/drive.appdata`.
-3. **Credentials → Create OAuth client ID → Web application.** Under
-   *Authorized JavaScript origins* add:
-   - `http://localhost:5173` (local development)
-   - `https://<your-github-username>.github.io` (if you deploy to GitHub Pages)
-4. Copy the client ID into `securevault/.env.local`
-   (see `securevault/.env.example`):
-   ```
-   VITE_GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
-   ```
-5. Restart `npm run dev`. For GitHub Pages, add the same value as a repository
-   **variable** named `GOOGLE_CLIENT_ID`.
-
-The client ID is public by design; no client secret is used.
-Google only allows `localhost` or real HTTPS domains as origins, so Drive sync
-on a phone needs the hosted (GitHub Pages) build — not `dev:phone` on a LAN IP.
-
----
-
-## Deploying (GitHub Pages)
-
-`.github/workflows/deploy.yml` lints, tests, builds and publishes on every push
-to `master`. One-time: repo **Settings → Pages → Source: GitHub Actions**.
-The app is then at `https://<user>.github.io/securevault/`. GitHub Pages on a
-private repository requires a paid GitHub plan.
-
-Only the static app is published. Your vault stays in each device's browser
-(and, if you enable it, encrypted in your own Google Drive).
+CI (`.github/workflows/ci.yml`) runs lint, tests and builds on push. Nothing is
+deployed or published.
 
 ---
 
 ## How to test
 
-### 1. Automated checks
+### 1. Automated
 
 ```bash
 cd securevault
-npm test        # 20 tests
-npm run lint
-npm run build
+npm test && npm run lint && npm run build:native
 ```
 
-The tests cover: encrypt/decrypt round-trip, wrong password rejected,
-tampered ciphertext detected, no plaintext in the stored object, fresh IVs,
-password change without re-keying, backup validation (rejects weakened KDF),
-upgrade of older vaults, sync merge rules, password generator, IndexedDB.
-
-### 2. Laptop (manual)
-
-Run `npm run dev`, open http://localhost:5173 and use a throwaway password.
+### 2. Desktop app
 
 | # | Do this | Expect |
 |---|---|---|
-| 1 | Create a vault with an 11-char password, then mismatched confirm | Clear error each time |
-| 2 | Create with a valid password | Dashboard with four zero counts |
-| 3 | Add a card (`4111 1111 1111 1111`, due day a few days ahead) | Masked `••••1111`; dashboard shows "in N days" |
-| 4 | Add a bank account, a login (use **Generate**), a secure note | Each saved, masked, searchable |
-| 5 | **Show**, **📋 copy**, wait for the clipboard delay, paste | Value shown/copied, then clipboard is empty |
-| 6 | Edit and delete an item | Changes persist; delete asks first |
-| 7 | DevTools → Application → IndexedDB → `securevault` → `vault` | Only `kdf`, `keyEncryption`, `vaultEncryption` — no readable data |
-| 8 | Reload the page | Unlock screen; wrong password → "Incorrect master password" |
-| 9 | Switch to another tab and back | Vault is locked |
-| 10 | Security → Auto-lock 1 minute, leave the mouse idle | Locks within ~1 minute; setting survives reload |
-| 11 | Security → Change master password, reload | Only the new password unlocks |
-| 12 | Security → Export backup; then in a private window choose **Import encrypted backup** | Unlocks with the same password, same items |
+| 1 | Install and open SecureVault, create a vault | Dashboard appears |
+| 2 | Add a card, a bank account, a login (**Generate**) and a note | Saved and masked; search works |
+| 3 | **📋 copy** a value, wait for the clipboard delay, paste | Clipboard is empty |
+| 4 | Minimise the window, restore it | Vault is locked |
+| 5 | Security → Auto-lock 1 minute, leave it idle | Locks within ~1 minute |
+| 6 | Security → Export backup | Native *Save as* dialog; file contains only ciphertext |
+| 7 | Close and reopen the app; try a wrong password | "Incorrect master password", then the right one unlocks |
+| 8 | Security → Change master password, reopen | Only the new password works |
+| 9 | Security → Connect Google Drive | Browser opens Google; after approving, "Synced with Google Drive" |
 
-### 3. Phone
+### 3. Android app
 
-1. On the laptop: `npm run dev:phone`. Note the `Network: https://192.168.x.x:5173` URL.
-2. Phone on the same Wi-Fi → open that URL → accept the self-signed certificate warning.
-3. Repeat the laptop checks; confirm the bottom tab bar, no zoom on input focus,
-   and that switching apps locks the vault.
-4. For the real install test, use the GitHub Pages URL: **Android Chrome** →
-   menu → *Install app*; **iPhone Safari** → Share → *Add to Home Screen*.
-   Open it from the home screen, turn on airplane mode — it still works.
-
-### 4. Google Drive sync (after setup above)
-
-1. **Laptop:** Security → *Connect Google Drive* → approve → "Synced with Google Drive".
-2. **Phone (hosted build):** on the create-vault screen choose
-   *Restore from Google Drive* → unlock with the **same** master password.
-3. Turn on *Sync automatically* on both. Add an item on the phone; on the
-   laptop press *Sync now* → the item appears. Delete it on the laptop and
-   sync the phone → it disappears.
-4. Edit the same item on both while offline, then sync both → the most recent edit wins.
-5. Change the master password on the laptop, sync, then sync the phone → the
-   phone shows a notice and the new password is needed next unlock.
-6. Optional: inspect the Drive file via the
-   [Drive API explorer](https://developers.google.com/drive/api/reference/rest/v3/files/list)
-   with `spaces=appDataFolder` — it is ciphertext only.
+| # | Do this | Expect |
+|---|---|---|
+| 1 | Install the APK, open SecureVault | Padlock icon and splash |
+| 2 | On the create screen choose **Restore from Google Drive** | Native Google account picker, then Drive permission; vault downloads |
+| 3 | Unlock with the same master password as the laptop | Laptop's items appear |
+| 4 | Try a screenshot; open the recent-apps view | Screenshot blocked; preview blank |
+| 5 | Switch to another app and back | Vault is locked |
+| 6 | Turn on **Sync automatically**, add an item on mobile data | On the laptop, *Sync now* shows it |
+| 7 | Delete an item on the laptop and sync; sync the phone | It disappears on the phone |
+| 8 | Security → Export backup | Share sheet opens with the `.json` |
 
 ---
 
 ## Project layout
 
 ```
-.github/workflows/deploy.yml   Build, test and publish to GitHub Pages
+.github/workflows/ci.yml       Lint, test and build checks (no deploy)
 securevault/
-  src/
-    App.tsx                    Vault state, locking, sync orchestration, layout
-    components/                Auth screen, dashboard, item lists, security page
-    components/sections.ts     Field definitions for cards/accounts/logins/notes
-    crypto/vaultCrypto.ts      Argon2id, key wrapping, AES-GCM, file validation
-    storage/vaultStorage.ts    IndexedDB persistence
-    sync/googleDrive.ts        Google sign-in + Drive appDataFolder REST calls
-    sync/syncVault.ts          Download → decrypt → merge → encrypt → upload
-    lib/merge.ts               Item-level merge with tombstones
-    lib/settings.ts            Non-secret preferences
-    lib/utils.ts               Masking, clipboard, password generator, backups
-    types/vault.ts             Data model and upgrades of older vaults
-  scripts/generate-icons.mjs   PWA icon generator
+  src/                         Shared React app
+    platform/                  Per-platform pieces: Google sign-in, files, lock hooks
+    crypto/ storage/ sync/ lib/ components/ types/
+  src-tauri/                   Windows desktop app (Rust)
+    src/lib.rs                 Commands: Google sign-in, Save as; lock on minimise
+    src/oauth.rs               Google OAuth for installed apps (PKCE + loopback)
+    tauri.conf.json            Window, CSP, installer settings
+  android/                     Android app (Capacitor project)
+    app/src/main/java/.../MainActivity.java   FLAG_SECURE + Google sign-in hook
+  capacitor.config.ts          Android app settings
+  scripts/generate-icons.mjs   App icons for all platforms
 ```
 
 ---
@@ -228,20 +256,19 @@ securevault/
 
 - **Trust boundary is the device.** Plaintext and keys exist only in memory
   while unlocked; locking drops them.
-- **Nothing readable leaves the device.** IndexedDB, backup files and Google
-  Drive only hold the encrypted vault plus non-secret parameters (salt, IVs,
-  Argon2 settings).
+- **Nothing readable leaves the device.** Local storage, backup files and Google
+  Drive only hold the encrypted vault plus non-secret parameters.
+- **No hosted code.** The UI is packaged inside each app, so it changes only
+  when you install a new build — nobody can alter it on a server.
 - **Google access is minimal.** `drive.appdata` sees only SecureVault's own
-  hidden file, not the rest of your Drive. The access token lives in memory
-  for about an hour and is not written to storage.
+  hidden file. Tokens last about an hour, in memory only.
 - **Forgotten master password = lost vault.** Keep a backup and remember the password.
-- Out of scope: a compromised device or browser, malicious extensions, or
-  someone using the unlocked app. Auto-lock and lock-on-hide limit the last one.
+- Out of scope: a compromised device or OS, or someone using the unlocked app.
 
 ---
 
-## Possible next steps
+## Next phases
 
-- Biometric unlock (WebAuthn PRF) on supported phones.
-- Configurable Argon2 strength for low-end devices.
-- Attachments (e.g. encrypted scans of documents).
+- iOS app.
+- Optional "remember Google sign-in" using Windows Credential Manager / Android Keystore.
+- Biometric unlock.

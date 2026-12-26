@@ -1132,3 +1132,37 @@ button:disabled {
     align-self: flex-start;
   }
 }
+
+/* Native apps draw edge-to-edge: keep content clear of the status bar.
+   Capacitor also exposes the insets as CSS variables on older WebViews. */
+:root {
+  --sv-inset-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --sv-inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+}
+
+.auth-container {
+  padding-top: calc(30px + var(--sv-inset-top));
+}
+
+.main {
+  padding-top: calc(35px + var(--sv-inset-top));
+}
+
+@media (max-width: 700px) {
+  .auth-container {
+    padding-top: calc(16px + var(--sv-inset-top));
+  }
+
+  .main {
+    padding-top: calc(16px + var(--sv-inset-top));
+    padding-bottom: calc(90px + var(--sv-inset-bottom));
+  }
+
+  .sidebar {
+    padding-bottom: calc(6px + var(--sv-inset-bottom));
+  }
+
+  .notice-banner {
+    top: calc(18px + var(--sv-inset-top));
+  }
+}

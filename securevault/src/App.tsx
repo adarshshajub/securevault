@@ -12,7 +12,9 @@ import {
 import { loadEncryptedVault, saveEncryptedVault } from "./storage/vaultStorage";
 import { createEmptyVault, type CollectionKey, type VaultData } from "./types/vault";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
-import { downloadEncryptedBackup, readEncryptedBackup } from "./lib/utils";
+import { encryptedBackupFile, readEncryptedBackup } from "./lib/utils";
+import { onAppBackground } from "./platform";
+import { saveTextFile } from "./platform/files";
 import { mergeVaults } from "./lib/merge";
 import {
   connectDrive,
@@ -160,7 +162,17 @@ export default function App() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
 
+    // Android: the native pause event (switching apps, screen off).
+    let removeBackground: () => void = () => undefined;
+    let disposed = false;
+    onAppBackground(onPageHide).then((remove) => {
+      if (disposed) remove();
+      else removeBackground = remove;
+    });
+
     return () => {
+      disposed = true;
+      removeBackground();
       clearInterval(timer);
       ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, onActivity));
       document.removeEventListener("visibilitychange", onVisibility);
@@ -478,10 +490,18 @@ export default function App() {
     }
   }
 
-  function exportBackup() {
-    if (encryptedRef.current) {
-      downloadEncryptedBackup(encryptedRef.current);
-      notify("Encrypted backup downloaded.");
+  async function exportBackup() {
+    if (!encryptedRef.current) return;
+    const file = encryptedBackupFile(encryptedRef.current);
+    // The save dialog / share sheet may hide the app briefly.
+    pauseHiddenLock();
+    try {
+      const where = await saveTextFile(file.name, file.contents);
+      if (where) notify(`${where}.`);
+    } catch (err) {
+      setError(errorMessage(err, "Could not save the backup."));
+    } finally {
+      pauseHiddenLock(2_000);
     }
   }
 

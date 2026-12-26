@@ -12,6 +12,10 @@ export default defineConfig(({ mode }) => {
   // only works in a secure context (HTTPS or localhost).
   const https = mode === "phone" || env.HTTPS === "1";
 
+  // `--mode native` builds the files packaged into the Android and desktop
+  // apps. They load from inside the app, so no service worker is needed.
+  const native = mode === "native";
+
   return {
     // Set VITE_BASE=/securevault/ when hosting under a sub-path (GitHub Pages).
     base: env.VITE_BASE || "/",
@@ -19,6 +23,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       https && basicSsl(),
+      !native &&
       VitePWA({
         registerType: "autoUpdate",
         injectRegister: "auto",
