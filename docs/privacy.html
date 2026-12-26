@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy – SecureVault</title>
+<meta name="description" content="How SecureVault handles your data and your Google account information.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="./"><img src="pwa-192x192.png" alt="">SecureVault</a>
+  <a href="privacy.html">Privacy Policy</a>
+  <a href="terms.html">Terms of Service</a>
+</header>
+<main>
+<h1>Privacy Policy</h1>
+<p class="date">Effective 27 December 2026</p>
+<p>This policy explains how the SecureVault apps for Windows and Android handle your information. SecureVault is developed by <a href="https://github.com/adarshshajub">adarshshajub</a> (“the developer”).</p>
+<p><strong>In short:</strong> your vault is encrypted on your device. The developer runs no server and never receives your vault, your master password or your Google account information. There are no ads, analytics or tracking.</p>
+
+<h2>What you store in the vault</h2>
+<p>Cards, bank accounts, logins, notes, EMIs and money-lent records are encrypted on your device before they are saved. Your master password is never stored or sent anywhere. The app also keeps a few settings on the device that are not encrypted: your auto-lock and clipboard times, whether automatic sync is on, and when you last synced.</p>
+
+<h2>Google user data</h2>
+<p>Signing in with Google is optional and is used only to sync your devices.</p>
+<p><strong>What SecureVault accesses</strong></p>
+<ul>
+  <li><strong>Its own hidden folder in your Google Drive</strong> (the <code>drive.appdata</code> permission). It cannot see, change or delete any of your other Drive files.</li>
+  <li><strong>Basic account information, on Android only.</strong> Google's sign-in gives the app your name, email address and profile picture link. SecureVault does not use them.</li>
+</ul>
+<p><strong>How it is used.</strong> SecureVault saves one encrypted copy of your vault in that hidden folder, and reads it back to combine changes from your devices. Encryption and decryption happen only on your devices.</p>
+<p><strong>What is stored.</strong> The access Google grants lasts about an hour and is held in the app's memory. SecureVault does not keep your Google sign-in after the app closes. SecureVault never sees your Google password.</p>
+<p><strong>Who it is shared with.</strong> No one. Google user data goes only between your device and Google. It is not sold, not used for advertising, and not used to train AI models.</p>
+<p>SecureVault's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+<h2>Other services</h2>
+<ul>
+  <li><strong>Google</strong> handles your sign-in and stores the encrypted file under <a href="https://policies.google.com/privacy">its own privacy policy</a>.</li>
+  <li><strong>GitHub</strong> hosts this website and may log visits, such as your IP address, under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">its own privacy statement</a>. This website sets no cookies of its own.</li>
+</ul>
+
+<h2>Copying and backups</h2>
+<p>When you copy something, it goes to your device's clipboard, and SecureVault clears it after the time you choose. Some phone keyboards keep their own copy, which SecureVault cannot erase. If you export a backup, the file is encrypted, and it goes wherever you choose to save or share it.</p>
+
+<h2>Keeping and deleting your data</h2>
+<p>Your data stays until you delete it:</p>
+<ul>
+  <li><strong>On your phone:</strong> uninstall SecureVault, or clear its storage in Android settings.</li>
+  <li><strong>On your computer:</strong> uninstall SecureVault, then delete the folder <code>%LOCALAPPDATA%\com.securevault.desktop</code> if it is still there.</li>
+  <li><strong>In Google Drive:</strong> on a computer, open Google Drive, go to <em>Settings → Manage apps</em>, find SecureVault, and choose <em>Options → Delete hidden app data</em>.</li>
+  <li><strong>Google access:</strong> remove SecureVault from the <a href="https://myaccount.google.com/connections">connections in your Google Account</a>.</li>
+</ul>
+<p>The developer holds none of your data, so there is nothing for the developer to delete.</p>
+
+<h2>Children</h2>
+<p>SecureVault is not intended for children under 18.</p>
+
+<h2>Changes and contact</h2>
+<p>If this policy changes, the new version will be posted here with a new date. Send questions through <a href="https://github.com/adarshshajub/securevault/issues">GitHub</a>. That page is public, so please don't post personal or financial details there.</p>
+</main>
+<footer>SecureVault · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a> · <a href="https://github.com/adarshshajub/securevault/issues">Contact</a></footer>
+</body>
+</html>
