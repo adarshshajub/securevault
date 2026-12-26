@@ -110,6 +110,11 @@ export interface VaultData {
   loans: Loan[];
   payments: Payment[];
   tombstones: Tombstone[];
+  /**
+   * Vault Keys replaced by password changes since the last sync (base64).
+   * Drive's copy may still use any of them; they are dropped once it is updated.
+   */
+  retiredVaultKeys?: string[];
 }
 
 export type CollectionKey =

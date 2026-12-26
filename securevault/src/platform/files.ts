@@ -20,7 +20,9 @@ export async function saveTextFile(fileName: string, contents: string): Promise<
     // Write to the app's private cache, then let the user choose where
     // to send it (Files, Drive, email…) with the system share sheet.
     const written = await Filesystem.writeFile({
-      path: "securevault-backup.json",
+      // The only folder shared through file_paths.xml.
+      path: "backups/securevault-backup.json",
+      recursive: true,
       data: contents,
       directory: Directory.Cache,
       encoding: Encoding.UTF8,

@@ -14,7 +14,7 @@ interface Props {
   onChangePassword: (current: string, next: string, confirm: string) => Promise<boolean>;
   onExport: () => void;
   onImportFile: (file: File) => void;
-  beforeFilePicker: () => void;
+  beforeFilePicker: (input: HTMLInputElement | null) => void;
   onDriveConnect: () => void;
   onDriveDisconnect: () => void;
   onDriveSync: () => void;
@@ -169,7 +169,7 @@ export function SecurityView(props: Props) {
           <div className="setting-row">
             <div>
               <strong>Lock when hidden</strong>
-              <p>Locks immediately when you switch tabs, minimise the browser or leave the app on your phone.</p>
+              <p>Locks when you minimise SecureVault or leave the app on your phone. Choosing a file or signing in to Google allows up to two minutes.</p>
             </div>
             <span className="enabled-badge">Always on</span>
           </div>
@@ -190,7 +190,7 @@ export function SecurityView(props: Props) {
         <div className="panel-header">
           <div>
             <h2>Change master password</h2>
-            <p>Re-wraps your Vault Key with the new password. Your data stays encrypted with the same key.</p>
+            <p>Re-encrypts your vault with a new key. Your other devices will ask for the new password when they next sync. Backups you exported earlier still open with the old password.</p>
           </div>
         </div>
 
@@ -251,7 +251,7 @@ export function SecurityView(props: Props) {
             <button
               className="danger-outline"
               onClick={() => {
-                props.beforeFilePicker();
+                props.beforeFilePicker(fileInput.current);
                 fileInput.current?.click();
               }}
             >

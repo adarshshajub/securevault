@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { GoogleButton } from "./GoogleButton";
+import { passwordStrength } from "../lib/utils";
 
 interface Props {
   mode: "setup" | "unlock";
@@ -12,21 +13,7 @@ interface Props {
   onUnlock: (password: string) => void;
   onImportFile: (file: File) => void;
   onRestoreFromDrive: () => void;
-  beforeFilePicker: () => void;
-}
-
-/** Rough strength hint: length plus character variety. */
-function strength(password: string): { label: string; level: number } {
-  if (!password) return { label: "", level: 0 };
-  const variety = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(password)).length;
-  const score = (password.length >= 12 ? 1 : 0) + (password.length >= 16 ? 1 : 0) + (variety >= 3 ? 1 : 0) + (variety === 4 ? 1 : 0);
-  return [
-    { label: "Too weak", level: 1 },
-    { label: "Weak", level: 1 },
-    { label: "Fair", level: 2 },
-    { label: "Good", level: 3 },
-    { label: "Strong", level: 4 },
-  ][score];
+  beforeFilePicker: (input: HTMLInputElement | null) => void;
 }
 
 export function AuthScreen(props: Props) {
@@ -35,7 +22,7 @@ export function AuthScreen(props: Props) {
   const [confirm, setConfirm] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const s = strength(password);
+  const s = passwordStrength(password);
 
   function submit() {
     if (busy) return;
@@ -122,7 +109,7 @@ export function AuthScreen(props: Props) {
               type="button"
               disabled={busy}
               onClick={() => {
-                props.beforeFilePicker();
+                props.beforeFilePicker(fileInput.current);
                 fileInput.current?.click();
               }}
             >

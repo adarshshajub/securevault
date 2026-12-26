@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.view.View;
 import android.view.WindowManager;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
@@ -34,6 +35,10 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         registerPlugin(ClipboardPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        // Don't offer to save the master password (or vault entries) in Google's
+        // password manager: the encrypted vault is in the same Google account.
+        getBridge().getWebView().setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
 
         // Block screenshots and screen recording, and hide the vault
         // in the recent-apps switcher.

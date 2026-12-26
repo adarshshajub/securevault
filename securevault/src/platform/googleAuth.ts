@@ -56,9 +56,11 @@ export async function signInToGoogle(): Promise<GoogleToken> {
 /** Best-effort token revocation (works from any origin). */
 export async function revokeGoogleToken(token: string): Promise<void> {
   try {
-    await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+    // In the body, not the address, so the token can't end up in a log.
+    await fetch("https://oauth2.googleapis.com/revoke", {
       method: "POST",
       mode: "no-cors",
+      body: new URLSearchParams({ token }),
     });
   } catch {
     // Offline: the token simply expires within the hour.

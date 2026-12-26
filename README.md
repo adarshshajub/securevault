@@ -24,12 +24,18 @@ Google Drive.
 ## Features
 
 **Vault & encryption**
-- Master password (minimum 12 characters, strength meter, confirmed).
+- Master password (minimum 12 characters, easily guessed ones rejected, confirmed).
 - **Argon2id** (64 MiB, 3 iterations, parallelism 1) derives a Key Encryption
   Key; the KDF settings are stored with the vault and validated on import.
 - A random **256-bit Vault Key** encrypts the data with **AES-256-GCM**
   (fresh 12-byte IV per save). The KEK only wraps the Vault Key.
-- **Change master password** — re-wraps the Vault Key; data is not re-encrypted.
+- **Change master password** — re-encrypts the vault with a new Vault Key, so an
+  old backup plus the old password can't open anything saved later. Other
+  devices ask for the new password at their next sync.
+- The KDF settings, wrapped key and password date are authenticated with the
+  data (vault format 3), so a tampered Drive file is rejected. Format 2 vaults
+  are upgraded when unlocked; **update the app on every device**, because older
+  versions can't read format 3.
 - Derived and raw key bytes are zeroed after use; the master password is
   never stored and there is no recovery.
 
@@ -67,7 +73,7 @@ its own encrypted item, so payments recorded on two devices are both kept.
   Desktop uses a native *Save as* dialog; Android uses the share sheet.
 - **Google Drive sync** in the hidden `appDataFolder` (`drive.appdata` scope):
   download → decrypt → **merge item-by-item on the device** (newest edit wins,
-  deletions tracked) → re-encrypt → upload. Password changes propagate.
+  deletions tracked) → re-encrypt → upload.
 - **Sign in with Google** is all a user does: on a new device it finds and
   restores the vault, and after the first sign-in changes sync automatically.
 - Google sign-in is per session; the access token lives in memory only.
@@ -77,9 +83,12 @@ its own encrypted item, so payments recorded on two devices are both kept.
   Content Security Policy, only core Tauri permissions exposed to the UI.
   Google sign-in uses the system browser with PKCE and a one-time
   `127.0.0.1` callback that closes immediately.
+  The window is hidden from screenshots and screen sharing, and WebView2
+  autofill is off.
 - **Android:** screenshots and screen recording blocked (`FLAG_SECURE`),
   hidden in the recent-apps view, excluded from Android cloud backup and
-  device transfer, WebView debugging off, native Google sign-in.
+  device transfer, WebView debugging off, strict Content Security Policy,
+  Android autofill turned off, native Google sign-in.
 
 ---
 
@@ -161,7 +170,7 @@ npm run desktop:build   # installer
 ```
 
 Installers are written to `securevault/src-tauri/target/release/bundle/`:
-`msi/SecureVault_1.0.1_x64_en-US.msi` and `nsis/SecureVault_1.0.1_x64-setup.exe`.
+`msi/SecureVault_1.1.0_x64_en-US.msi` and `nsis/SecureVault_1.1.0_x64-setup.exe`.
 Run either one; SecureVault then appears in the Start menu. The installer is
 not code-signed, so Windows SmartScreen shows "unknown publisher" the first
 time (More info → Run anyway).
