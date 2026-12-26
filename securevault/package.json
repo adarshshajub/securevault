@@ -1,7 +1,7 @@
 {
   "name": "securevault",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,8 @@
     "lint": "oxlint && eslint .",
     "icons": "node scripts/generate-icons.mjs",
     "build:native": "tsc -b && vite build --mode native",
-    "android:sync": "npm run build:native && cap sync android",
+    "build:android": "tsc -b && vite build --mode android",
+    "android:sync": "npm run build:android && cap sync android",
     "android:open": "cap open android",
     "android:apk": "npm run android:sync && cd android && gradlew.bat assembleRelease",
     "desktop:dev": "tauri dev",

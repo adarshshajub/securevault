@@ -43,6 +43,21 @@ function mergeItems<T extends VaultItemBase>(
   });
 }
 
+type Collections = Record<string, VaultItemBase[] | undefined>;
+
+/**
+ * Every item list in either vault, including kinds that a newer app
+ * version added and this one doesn't know, so syncing keeps them.
+ */
+function collectionKeys(a: VaultData, b: VaultData): string[] {
+  const unknown = [a, b].flatMap((v) =>
+    Object.entries(v)
+      .filter(([key, value]) => key !== "tombstones" && Array.isArray(value))
+      .map(([key]) => key)
+  );
+  return [...new Set<string>([...COLLECTION_KEYS, ...unknown])].sort();
+}
+
 /**
  * Merge two decrypted copies of the same vault item-by-item.
  * The most recently updated version of each item wins, and
@@ -53,19 +68,17 @@ export function mergeVaults(local: VaultData, remote: VaultData): VaultData {
   const deleted = new Map(tombstones.map((t) => [t.id, t.deletedAt]));
 
   const merged: VaultData = {
+    ...remote,
     ...local,
     createdAt: local.createdAt < remote.createdAt ? local.createdAt : remote.createdAt,
     updatedAt: newer(local.updatedAt, remote.updatedAt) ? local.updatedAt : remote.updatedAt,
     tombstones,
   };
 
-  for (const key of COLLECTION_KEYS) {
-    // Each collection holds a different item type; the merge is generic.
-    (merged[key] as VaultItemBase[]) = mergeItems<VaultItemBase>(
-      local[key],
-      remote[key],
-      deleted
-    );
+  // Each collection holds a different item type; the merge is generic.
+  const [l, r, m] = [local, remote, merged] as unknown as Collections[];
+  for (const key of collectionKeys(local, remote)) {
+    m[key] = mergeItems(l[key] ?? [], r[key] ?? [], deleted);
   }
 
   return merged;
@@ -85,9 +98,10 @@ export function newestKeyMetadata(
 
 /** True when both vaults hold identical items (ignoring order). */
 export function sameContents(a: VaultData, b: VaultData): boolean {
+  const keys = collectionKeys(a, b);
   const canon = (v: VaultData) =>
     JSON.stringify(
-      [...COLLECTION_KEYS.map((k) => [...v[k]].sort((x, y) => x.id.localeCompare(y.id))),
+      [...keys.map((k) => [...((v as unknown as Collections)[k] ?? [])].sort((x, y) => x.id.localeCompare(y.id))),
         [...v.tombstones].sort((x, y) => x.id.localeCompare(y.id))]
     );
 

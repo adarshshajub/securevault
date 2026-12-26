@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { AUTO_LOCK_OPTIONS, type AutoLockMinutes, type Settings } from "../lib/settings";
 import { formatDateTime } from "../lib/utils";
+import { platform } from "../platform";
 import { GoogleButton } from "./GoogleButton";
 
 interface Props {
@@ -146,6 +147,12 @@ export function SecurityView(props: Props) {
             <div>
               <strong>Clear clipboard</strong>
               <p>Wipe copied numbers and passwords from the clipboard after this delay.</p>
+              {platform === "android" && (
+                <p>
+                  ⚠️ Your keyboard may keep its own copy, which SecureVault can't erase. To stop that, turn off
+                  clipboard history in your keyboard's settings.
+                </p>
+              )}
             </div>
             <select
               value={settings.clipboardClearSeconds}

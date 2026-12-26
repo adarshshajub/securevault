@@ -20,12 +20,11 @@ export interface GoogleToken {
   expiresIn: number;
 }
 
-const env = import.meta.env;
-const WEB_CLIENT_ID: string | undefined = env.VITE_GOOGLE_CLIENT_ID || undefined;
-const DESKTOP_CLIENT_ID: string | undefined = env.VITE_GOOGLE_DESKTOP_CLIENT_ID || undefined;
+const WEB_CLIENT_ID: string | undefined = import.meta.env.VITE_GOOGLE_CLIENT_ID || undefined;
+const DESKTOP_CLIENT_ID: string | undefined = import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_ID || undefined;
 // Google issues a "secret" for desktop clients, but documents that it
 // cannot be kept secret in an installed app; PKCE protects the flow.
-const DESKTOP_CLIENT_SECRET: string | undefined = env.VITE_GOOGLE_DESKTOP_CLIENT_SECRET || undefined;
+const DESKTOP_CLIENT_SECRET: string | undefined = import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_SECRET || undefined;
 
 export const googleConfigured: boolean =
   platform === "desktop" ? Boolean(DESKTOP_CLIENT_ID && DESKTOP_CLIENT_SECRET) : Boolean(WEB_CLIENT_ID);

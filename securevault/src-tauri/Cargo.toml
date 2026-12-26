@@ -1,6 +1,6 @@
 [package]
 name = "securevault"
-version = "0.2.0"
+version = "1.0.1"
 description = "SecureVault desktop app"
 authors = ["SecureVault"]
 license = ""
@@ -25,6 +25,7 @@ sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
 url = "2"
+arboard = { version = "3.7", default-features = false }
 
 [profile.release]
 codegen-units = 1

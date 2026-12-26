@@ -10,25 +10,6 @@ export function formatCardNumber(value: string): string {
   return value.replace(/\D/g, "").replace(/(.{4})/g, "$1 ").trim();
 }
 
-/* ---------- Clipboard ---------- */
-
-let clearTimer: ReturnType<typeof setTimeout> | undefined;
-
-/**
- * Copy a secret and wipe the clipboard after `clearAfterSeconds`,
- * the way password managers do. (Reading the clipboard first to
- * check it is unchanged would trigger a permission prompt.)
- */
-export async function copySecret(value: string, clearAfterSeconds: number): Promise<void> {
-  await navigator.clipboard.writeText(value);
-
-  clearTimeout(clearTimer);
-  clearTimer = setTimeout(() => {
-    // Rejected if the page is not focused; nothing more we can do.
-    navigator.clipboard.writeText("").catch(() => undefined);
-  }, clearAfterSeconds * 1000);
-}
-
 /* ---------- Password generator ---------- */
 
 const CHARSETS = {

@@ -4,4 +4,6 @@
     <string name="title_activity_main">SecureVault</string>
     <string name="package_name">com.securevault.app</string>
     <string name="custom_url_scheme">com.securevault.app</string>
+    <string name="clipboard_channel">Clipboard clearing</string>
+    <string name="clipboard_notification">Clearing the copied value soon</string>
 </resources>

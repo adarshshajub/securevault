@@ -37,7 +37,10 @@ Google Drive.
 - **Cards**, **bank accounts**, **banking logins** (with a random password
   generator) and **secure notes**. CVVs are deliberately not stored.
 - Masked by default, Show/Hide, search, edit, delete with confirm.
-- **Copy to clipboard** with automatic clipboard wipe (15–120 s).
+- **Copy to clipboard** with automatic clipboard wipe (15–120 s), done in native
+  code so it works while you are in another app. On Windows, copies also stay out
+  of clipboard history (Win+V). Some phone keyboards keep their own history,
+  which Android does not let other apps clear.
 - Dashboard: item counts, upcoming credit-card payment days, cards expiring soon.
 
 **EMI tracker**
@@ -140,7 +143,7 @@ phone see the same vault.
 Get the Android SHA-1 from your release key:
 
 ```powershell
-keytool -list -v -keystore securevault\android\securevault-release.jks -alias securevault
+keytool -list -v -keystore securevault\android\securevault-release-2.jks -alias securevault
 ```
 
 **Letting other people sign in:** while the project is in *Testing*, only the
@@ -158,7 +161,7 @@ npm run desktop:build   # installer
 ```
 
 Installers are written to `securevault/src-tauri/target/release/bundle/`:
-`msi/SecureVault_0.2.0_x64_en-US.msi` and `nsis/SecureVault_0.2.0_x64-setup.exe`.
+`msi/SecureVault_1.0.1_x64_en-US.msi` and `nsis/SecureVault_1.0.1_x64-setup.exe`.
 Run either one; SecureVault then appears in the Start menu. The installer is
 not code-signed, so Windows SmartScreen shows "unknown publisher" the first
 time (More info → Run anyway).
@@ -167,7 +170,7 @@ time (More info → Run anyway).
 
 ## Android app
 
-**Signing key:** `android/securevault-release.jks` and `android/keystore.properties`
+**Signing key:** `android/securevault-release-2.jks` and `android/keystore.properties`
 hold the release key and its password. They are git-ignored — **back both up
 somewhere safe**. Every update must be signed with the same key, or Android
 refuses to install it over the old version.
@@ -207,7 +210,7 @@ storage; the apps have their own. Move it once with either:
 | `npm test` | Unit tests (crypto, merge, storage, utilities) |
 | `npm run lint` | Oxlint, then ESLint |
 | `npm run build` | Browser build (with service worker) |
-| `npm run build:native` | Build packaged into the apps (no service worker) |
+| `npm run build:native` / `build:android` | Build packaged into the Windows / Android app |
 | `npm run desktop:dev` / `desktop:build` | Windows app |
 | `npm run android:sync` / `android:apk` / `android:open` | Android app |
 | `npm run icons` | Regenerate app icons |
@@ -232,7 +235,7 @@ npm test && npm run lint && npm run build:native
 |---|---|---|
 | 1 | Install and open SecureVault, create a vault | Dashboard appears |
 | 2 | Add a card, a bank account, a login (**Generate**) and a note | Saved and masked; search works |
-| 3 | **📋 copy** a value, wait for the clipboard delay, paste | Clipboard is empty |
+| 3 | **📋 copy** a value, switch to another app, wait for the clipboard delay, paste | Clipboard is empty |
 | 4 | Minimise the window, restore it | Vault is locked |
 | 5 | Security → Auto-lock 1 minute, leave it idle | Locks within ~1 minute |
 | 6 | Security → Export backup | Native *Save as* dialog; file contains only ciphertext |
@@ -252,7 +255,8 @@ npm test && npm run lint && npm run build:native
 | 6 | Add an item on mobile data | On the laptop, *Sync now* shows it |
 | 7 | Delete an item on the laptop and sync; sync the phone | It disappears on the phone |
 | 8 | Security → Export backup | Share sheet opens with the `.json` |
-| 9 | Add an EMI, mark it paid; add money lent, record a part repayment | Progress and balance update; both sync to the laptop |
+| 9 | Copy a password, switch to another app, wait for the delay, long-press → Paste | Nothing to paste |
+| 10 | Add an EMI, mark it paid; add money lent, record a part repayment | Progress and balance update; both sync to the laptop |
 
 ---
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeVaults, newestKeyMetadata, sameContents } from "./merge";
-import { createEmptyVault, type SecureNote, type VaultData } from "../types/vault";
+import { createEmptyVault, normalizeVault, type SecureNote, type VaultData } from "../types/vault";
 import type { EncryptedVault } from "../crypto/vaultCrypto";
 
 const note = (id: string, content: string, updatedAt: string): SecureNote => ({
@@ -44,6 +44,20 @@ describe("mergeVaults", () => {
       vault({ tombstones: [{ id: "a", deletedAt: "2026-01-05" }] })
     );
     expect(merged.secureNotes[0].content).toBe("edited later");
+  });
+
+  it("keeps kinds of entry that only a newer app version knows", () => {
+    const newerVersion = normalizeVault({
+      ...createEmptyVault(),
+      policies: [note("p1", "insurance", "2026-01-01"), note("p2", "deleted", "2026-01-01")],
+    } as Partial<VaultData>);
+    const older = vault({ tombstones: [{ id: "p2", deletedAt: "2026-01-05" }] });
+
+    for (const merged of [mergeVaults(older, newerVersion), mergeVaults(newerVersion, older)]) {
+      const { policies } = merged as unknown as { policies: SecureNote[] };
+      expect(policies.map((p) => p.id)).toEqual(["p1"]);
+      expect(sameContents(merged, older)).toBe(false);
+    }
   });
 
   it("is order-independent in content", () => {

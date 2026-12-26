@@ -1,6 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { AnyItem, FieldDef, SectionDef } from "./sections";
-import { copySecret, generatePassword } from "../lib/utils";
+import { generatePassword } from "../lib/utils";
+import { platform } from "../platform";
+import { copySecret } from "../platform/clipboard";
 
 type Form = Record<string, string>;
 
@@ -129,9 +131,10 @@ export function ItemSection({
   async function copy(value: string, label: string) {
     try {
       await copySecret(value, clipboardClearSeconds);
-      notify(`${label} copied — clipboard clears in ${clipboardClearSeconds}s.`);
+      const keyboardNote = platform === "android" ? " Your keyboard may keep its own copy." : "";
+      notify(`${label} copied — clipboard clears in ${clipboardClearSeconds}s.${keyboardNote}`);
     } catch {
-      notify("Copy failed: the browser blocked clipboard access.");
+      notify("Couldn't copy. Please try again.");
     }
   }
 

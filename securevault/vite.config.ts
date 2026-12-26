@@ -12,17 +12,29 @@ export default defineConfig(({ mode }) => {
   // only works in a secure context (HTTPS or localhost).
   const https = mode === "phone" || env.HTTPS === "1";
 
-  // `--mode native` builds the files packaged into the Android and desktop
-  // apps. They load from inside the app, so no service worker is needed.
-  const native = mode === "native";
+  // `--mode native` (desktop) and `--mode android` build the files packaged
+  // into the apps. They load from inside the app, so no service worker is needed.
+  const android = mode === "android";
+  const native = mode === "native" || android;
 
-  if (native && !(env.VITE_GOOGLE_CLIENT_ID && env.VITE_GOOGLE_DESKTOP_CLIENT_ID && env.VITE_GOOGLE_DESKTOP_CLIENT_SECRET)) {
-    console.warn("\n⚠ Google sign-in will be missing from one or both apps: fill in securevault/.env.local (see README).\n");
+  const googleReady = android
+    ? env.VITE_GOOGLE_CLIENT_ID
+    : env.VITE_GOOGLE_DESKTOP_CLIENT_ID && env.VITE_GOOGLE_DESKTOP_CLIENT_SECRET;
+  if (native && !googleReady) {
+    console.warn("\n⚠ Google sign-in will be missing from this app: fill in securevault/.env.local (see README).\n");
   }
 
   return {
     // Set VITE_BASE=/securevault/ when hosting under a sub-path (GitHub Pages).
     base: env.VITE_BASE || "/",
+
+    // The desktop Google client is never used on Android, so leave it out.
+    define: android
+      ? {
+          "import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_ID": '""',
+          "import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_SECRET": '""',
+        }
+      : undefined,
 
     plugins: [
       react(),

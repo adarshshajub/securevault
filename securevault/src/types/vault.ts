@@ -165,6 +165,8 @@ export function normalizeVault(
     }));
 
   return {
+    // Keep anything a newer app version added, so syncing never drops it.
+    ...raw,
     version: 1,
     createdAt: raw.createdAt ?? fallback,
     updatedAt: fallback,

@@ -3,7 +3,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 const config: CapacitorConfig = {
   appId: "com.securevault.app",
   appName: "SecureVault",
-  // Built with `npm run build:native` (no service worker).
+  // Built with `npm run build:android` (no service worker).
   webDir: "dist",
   android: {
     // Never load content over plain HTTP.
