@@ -1,6 +1,8 @@
 package com.securevault.app;
 
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.WindowManager;
 import androidx.activity.EdgeToEdge;
@@ -13,8 +15,22 @@ import ee.forgr.capacitor.social.login.SocialLoginPlugin;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
 
+    /** Where the sign-in plugin saves Google tokens (GoogleProvider.SHARED_PREFERENCE_NAME). */
+    private static final String GOOGLE_PREFERENCES = "GOOGLE_LOGIN_F13oz0I_SHARED_PERF";
+
+    private SharedPreferences googlePreferences;
+
+    /** A field, because Android only keeps a weak reference to listeners. */
+    private final SharedPreferences.OnSharedPreferenceChangeListener forgetGoogleTokens = (preferences, key) -> wipe(preferences);
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // SecureVault keeps Google sign-in in memory only, but the plugin saves
+        // the tokens at every login. Remove them at once, and any left from before.
+        googlePreferences = getApplicationContext().getSharedPreferences(GOOGLE_PREFERENCES, Context.MODE_PRIVATE);
+        wipe(googlePreferences);
+        googlePreferences.registerOnSharedPreferenceChangeListener(forgetGoogleTokens);
+
         registerPlugin(ClipboardPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
@@ -22,6 +38,16 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         // Block screenshots and screen recording, and hide the vault
         // in the recent-apps switcher.
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private static void wipe(SharedPreferences preferences) {
+        if (!preferences.getAll().isEmpty()) preferences.edit().clear().commit();
+    }
+
+    @Override
+    public void onDestroy() {
+        googlePreferences.unregisterOnSharedPreferenceChangeListener(forgetGoogleTokens);
+        super.onDestroy();
     }
 
     /**
