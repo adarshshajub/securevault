@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { AUTO_LOCK_OPTIONS, type AutoLockMinutes, type Settings } from "../lib/settings";
 import { formatDateTime } from "../lib/utils";
-import { missingConfigHint } from "../platform/googleAuth";
+import { GoogleButton } from "./GoogleButton";
 
 interface Props {
   settings: Settings;
@@ -40,6 +40,82 @@ export function SecurityView(props: Props) {
 
   return (
     <>
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Sync with Google</h2>
+            <p>
+              Sign in with the same Google account on your computer and phone to see the same vault on both. Google only
+              stores a locked copy that it can't read.
+            </p>
+          </div>
+        </div>
+
+        {!props.driveConfigured ? (
+          <div className="security-warning">
+            <strong>Not available in this version</strong>
+            <p>
+              This copy of SecureVault was built without Google sign-in. You can still move your vault between devices
+              with a backup file, below.
+            </p>
+          </div>
+        ) : (
+          <div className="security-settings">
+            <div className="setting-row">
+              <div>
+                <strong>{props.driveConnected ? "✓ Signed in" : "Not signed in"}</strong>
+                <p>Last synced: {formatDateTime(settings.lastDriveSync)}</p>
+              </div>
+              {props.driveConnected ? (
+                <div className="button-row">
+                  <button className="primary-button" onClick={props.onDriveSync} disabled={props.syncing}>
+                    {props.syncing ? "Syncing…" : "Sync now"}
+                  </button>
+                  <button className="secondary-button" onClick={props.onDriveDisconnect}>
+                    Sign out
+                  </button>
+                </div>
+              ) : (
+                <GoogleButton label="Sign in with Google" onClick={props.onDriveConnect} disabled={props.syncing} />
+              )}
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <strong>Sync automatically</strong>
+                <p>While signed in, sync whenever you change something or unlock.</p>
+              </div>
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  aria-label="Sync automatically"
+                  checked={settings.driveAutoSync}
+                  onChange={(e) => props.onSettings({ driveAutoSync: e.target.checked })}
+                />
+                <span />
+              </label>
+            </div>
+
+            {props.driveConnected && (
+              <div className="setting-row">
+                <div>
+                  <strong>Two different vaults?</strong>
+                  <p>Only if SecureVault says your devices have different vaults. Choose the one to keep; the other is replaced.</p>
+                </div>
+                <div className="button-row">
+                  <button className="secondary-button" onClick={props.onDriveRestore} disabled={props.syncing}>
+                    Keep the Google one
+                  </button>
+                  <button className="danger-outline" onClick={props.onDriveOverwrite} disabled={props.syncing}>
+                    Keep this device's
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       <section className="panel">
         <div className="panel-header">
           <div>
@@ -139,80 +215,6 @@ export function SecurityView(props: Props) {
             </button>
           </div>
         </form>
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Google Drive sync</h2>
-            <p>Keeps laptop and phone in step. Drive only ever receives the encrypted vault — never your data, password or keys.</p>
-          </div>
-        </div>
-
-        {!props.driveConfigured ? (
-          <div className="security-warning">
-            <strong>Not configured</strong>
-            <p>{missingConfigHint()} See the README for the Google Cloud setup steps.</p>
-          </div>
-        ) : (
-          <div className="security-settings">
-            <div className="setting-row">
-              <div>
-                <strong>Status</strong>
-                <p>
-                  {props.driveConnected ? "Connected for this session." : "Not connected."} Last sync:{" "}
-                  {formatDateTime(settings.lastDriveSync)}
-                </p>
-              </div>
-              {props.driveConnected ? (
-                <div className="button-row">
-                  <button className="primary-button" onClick={props.onDriveSync} disabled={props.syncing}>
-                    {props.syncing ? "Syncing…" : "Sync now"}
-                  </button>
-                  <button className="secondary-button" onClick={props.onDriveDisconnect}>
-                    Disconnect
-                  </button>
-                </div>
-              ) : (
-                <button className="primary-button" onClick={props.onDriveConnect} disabled={props.syncing}>
-                  Connect Google Drive
-                </button>
-              )}
-            </div>
-
-            <div className="setting-row">
-              <div>
-                <strong>Sync automatically</strong>
-                <p>Sync after each change and when you unlock, while connected.</p>
-              </div>
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={settings.driveAutoSync}
-                  onChange={(e) => props.onSettings({ driveAutoSync: e.target.checked })}
-                />
-                <span />
-              </label>
-            </div>
-
-            {props.driveConnected && (
-              <div className="setting-row">
-                <div>
-                  <strong>Resolve a mismatch</strong>
-                  <p>Only needed if two devices created separate vaults. Each choice replaces one side completely.</p>
-                </div>
-                <div className="button-row">
-                  <button className="secondary-button" onClick={props.onDriveRestore} disabled={props.syncing}>
-                    Restore from Drive
-                  </button>
-                  <button className="danger-outline" onClick={props.onDriveOverwrite} disabled={props.syncing}>
-                    Overwrite Drive copy
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </section>
 
       <section className="panel">

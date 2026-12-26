@@ -47,7 +47,7 @@ export function disconnectDrive(): void {
 
 async function driveFetch(url: string, init: RequestInit = {}): Promise<Response> {
   if (!isDriveConnected()) {
-    throw new Error("Not connected to Google Drive.");
+    throw new Error("Please sign in with Google first.");
   }
 
   const response = await fetch(url, {
@@ -57,7 +57,12 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
 
   if (response.status === 401) {
     token = null;
-    throw new Error("Google session expired. Connect again.");
+    throw new Error("Please sign in with Google again to continue syncing.");
+  }
+  if (response.status === 403) {
+    // Access not granted at sign-in, or the Drive API is off in the Cloud project.
+    token = null;
+    throw new Error("SecureVault isn't allowed to use Google Drive. Sign in again and allow access. (Error 403)");
   }
   if (!response.ok) {
     throw new Error(`Google Drive error ${response.status}.`);

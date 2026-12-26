@@ -30,7 +30,8 @@ const DESKTOP_CLIENT_SECRET: string | undefined = env.VITE_GOOGLE_DESKTOP_CLIENT
 export const googleConfigured: boolean =
   platform === "desktop" ? Boolean(DESKTOP_CLIENT_ID && DESKTOP_CLIENT_SECRET) : Boolean(WEB_CLIENT_ID);
 
-export function missingConfigHint(): string {
+/** For whoever builds the app; never shown in the interface. */
+function missingConfigHint(): string {
   return platform === "desktop"
     ? "Set VITE_GOOGLE_DESKTOP_CLIENT_ID and VITE_GOOGLE_DESKTOP_CLIENT_SECRET in securevault/.env.local and rebuild the desktop app."
     : platform === "android"
@@ -38,8 +39,10 @@ export function missingConfigHint(): string {
       : "Set VITE_GOOGLE_CLIENT_ID in securevault/.env.local and restart the app.";
 }
 
+if (!googleConfigured) console.info(`Google sign-in is off. ${missingConfigHint()}`);
+
 export async function signInToGoogle(): Promise<GoogleToken> {
-  if (!googleConfigured) throw new Error(`Google Drive sync is not configured. ${missingConfigHint()}`);
+  if (!googleConfigured) throw new Error("Google sign-in is not available in this version.");
 
   switch (platform) {
     case "desktop":

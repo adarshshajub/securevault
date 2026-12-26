@@ -1,9 +1,10 @@
-import type { Card, CollectionKey, VaultData } from "../types/vault";
-import { SECTIONS } from "./sections";
+import type { Card, VaultData } from "../types/vault";
+import { daysBetween, dueLabel, emiStatus, formatMoney, loanStatus, todayIso } from "../lib/money";
+import { SECTIONS, type SectionKey } from "./sections";
 
 interface Props {
   vault: VaultData;
-  onOpen: (key: CollectionKey) => void;
+  onOpen: (key: SectionKey) => void;
 }
 
 /** Days until the next occurrence of a day-of-month. */
@@ -15,13 +16,73 @@ function daysUntil(day: number, today: Date): number {
   return Math.round((next.getTime() - new Date(today.toDateString()).getTime()) / 86_400_000);
 }
 
-function upcomingPayments(cards: Card[]) {
+interface Reminder {
+  id: string;
+  page: SectionKey;
+  icon: string;
+  title: string;
+  detail: string;
+  days: number;
+}
+
+function cardReminders(cards: Card[]): Reminder[] {
   const today = new Date();
   return cards
     .filter((c) => c.cardType === "Credit" && Number(c.paymentDueDate) >= 1 && Number(c.paymentDueDate) <= 31)
-    .map((c) => ({ card: c, days: daysUntil(Number(c.paymentDueDate), today) }))
-    .sort((a, b) => a.days - b.days)
-    .slice(0, 5);
+    .map((c) => ({
+      id: c.id,
+      page: "cards",
+      icon: "💳",
+      title: c.name,
+      detail: `${c.bank} • •••• ${c.cardNumber.slice(-4)}`,
+      days: daysUntil(Number(c.paymentDueDate), today),
+    }));
+}
+
+function emiReminders(vault: VaultData): Reminder[] {
+  return vault.emis.flatMap((emi) => {
+    const { next } = emiStatus(emi, vault.payments);
+    if (!next) return [];
+    return {
+      id: emi.id,
+      page: "emis" as const,
+      icon: "📅",
+      title: emi.name,
+      detail: `${emi.lender} • EMI of ${formatMoney(Number(emi.emiAmount))}`,
+      days: daysBetween(todayIso(), next.dueDate),
+    };
+  });
+}
+
+/** Money due back within a week, or already late. */
+function loanReminders(vault: VaultData): Reminder[] {
+  return vault.loans.flatMap((loan) => {
+    const { balance, settled } = loanStatus(loan, vault.payments);
+    if (settled || !loan.dueDate) return [];
+    const days = daysBetween(todayIso(), loan.dueDate);
+    if (days > 7) return [];
+    return {
+      id: loan.id,
+      page: "loans" as const,
+      icon: "🤝",
+      title: loan.person,
+      detail: `${formatMoney(balance)} to receive`,
+      days,
+    };
+  });
+}
+
+function ReminderRow({ reminder, onOpen }: { reminder: Reminder; onOpen: Props["onOpen"] }) {
+  return (
+    <button className="mini-item" onClick={() => onOpen(reminder.page)}>
+      <div className="mini-icon">{reminder.icon}</div>
+      <div>
+        <strong>{reminder.title}</strong>
+        <span>{reminder.detail}</span>
+      </div>
+      <span className={reminder.days <= 3 ? "due-soon" : undefined}>{dueLabel(reminder.days)}</span>
+    </button>
+  );
 }
 
 function expiringCards(cards: Card[]) {
@@ -34,7 +95,8 @@ function expiringCards(cards: Card[]) {
 }
 
 export function Dashboard({ vault, onOpen }: Props) {
-  const payments = upcomingPayments(vault.cards);
+  const payments = [...cardReminders(vault.cards), ...emiReminders(vault)].sort((a, b) => a.days - b.days).slice(0, 6);
+  const toReceive = loanReminders(vault).sort((a, b) => a.days - b.days);
   const expiring = expiringCards(vault.cards);
 
   return (
@@ -54,25 +116,15 @@ export function Dashboard({ vault, onOpen }: Props) {
       <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-header">
-            <h2>Upcoming card payments</h2>
-            <button onClick={() => onOpen("cards")}>View cards</button>
+            <h2>Upcoming payments</h2>
           </div>
 
-          {payments.map(({ card, days }) => (
-            <div className="mini-item" key={card.id}>
-              <div className="mini-icon">💳</div>
-              <div>
-                <strong>{card.name}</strong>
-                <span>{card.bank} • •••• {card.cardNumber.slice(-4)}</span>
-              </div>
-              <span className={days <= 3 ? "due-soon" : undefined}>
-                {days === 0 ? "Due today" : `in ${days} day${days === 1 ? "" : "s"}`}
-              </span>
-            </div>
+          {payments.map((r) => (
+            <ReminderRow key={r.id} reminder={r} onOpen={onOpen} />
           ))}
 
           {payments.length === 0 && (
-            <div className="empty">Add a payment due day to a credit card to see reminders here.</div>
+            <div className="empty">Add an EMI, or a payment due day on a credit card, to see reminders here.</div>
           )}
         </section>
 
@@ -80,6 +132,10 @@ export function Dashboard({ vault, onOpen }: Props) {
           <div className="panel-header">
             <h2>Needs attention</h2>
           </div>
+
+          {toReceive.map((r) => (
+            <ReminderRow key={r.id} reminder={r} onOpen={onOpen} />
+          ))}
 
           {expiring.map((card) => (
             <div className="mini-item" key={card.id}>
@@ -91,7 +147,9 @@ export function Dashboard({ vault, onOpen }: Props) {
             </div>
           ))}
 
-          {expiring.length === 0 && <div className="empty">No cards expiring in the next two months.</div>}
+          {expiring.length === 0 && toReceive.length === 0 && (
+            <div className="empty">Nothing right now. Expiring cards and money due back to you appear here.</div>
+          )}
         </section>
       </div>
     </>

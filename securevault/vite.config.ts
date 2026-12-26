@@ -16,6 +16,10 @@ export default defineConfig(({ mode }) => {
   // apps. They load from inside the app, so no service worker is needed.
   const native = mode === "native";
 
+  if (native && !(env.VITE_GOOGLE_CLIENT_ID && env.VITE_GOOGLE_DESKTOP_CLIENT_ID && env.VITE_GOOGLE_DESKTOP_CLIENT_SECRET)) {
+    console.warn("\n⚠ Google sign-in will be missing from one or both apps: fill in securevault/.env.local (see README).\n");
+  }
+
   return {
     // Set VITE_BASE=/securevault/ when hosting under a sub-path (GitHub Pages).
     base: env.VITE_BASE || "/",

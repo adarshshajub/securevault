@@ -1,10 +1,13 @@
 import { useRef, useState } from "react";
+import { GoogleButton } from "./GoogleButton";
 
 interface Props {
   mode: "setup" | "unlock";
   busy: boolean;
   error: string;
   driveAvailable: boolean;
+  /** Signed in with Google, and that account has no vault yet. */
+  newGoogleAccount: boolean;
   onCreate: (password: string, confirm: string) => void;
   onUnlock: (password: string) => void;
   onImportFile: (file: File) => void;
@@ -52,6 +55,13 @@ export function AuthScreen(props: Props) {
         <div className="logo">🔐</div>
         <h1>SecureVault</h1>
         <p>{mode === "setup" ? "Create your encrypted local vault" : "Enter your master password to unlock"}</p>
+
+        {mode === "setup" && props.newGoogleAccount && (
+          <div className="success-note" role="status">
+            ✓ Signed in with Google. No saved vault was found in this account, so choose a master password to start one.
+            It will sync automatically.
+          </div>
+        )}
 
         {/* Hidden username helps password managers file the entry correctly. */}
         <input type="text" name="username" value="SecureVault" autoComplete="username" readOnly hidden />
@@ -102,7 +112,11 @@ export function AuthScreen(props: Props) {
 
         {mode === "setup" && (
           <div className="restore-options">
-            <span>Already have a vault?</span>
+            <span>Already use SecureVault on another device?</span>
+
+            {props.driveAvailable && !props.newGoogleAccount && (
+              <GoogleButton label="Sign in with Google" disabled={busy} onClick={props.onRestoreFromDrive} />
+            )}
 
             <button
               type="button"
@@ -112,14 +126,8 @@ export function AuthScreen(props: Props) {
                 fileInput.current?.click();
               }}
             >
-              📂 Import encrypted backup
+              📂 Open a backup file
             </button>
-
-            {props.driveAvailable && (
-              <button type="button" disabled={busy} onClick={props.onRestoreFromDrive}>
-                ☁️ Restore from Google Drive
-              </button>
-            )}
 
             <input
               ref={fileInput}

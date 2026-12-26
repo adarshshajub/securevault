@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { AnyItem, FieldDef, SectionDef } from "./sections";
 import { copySecret, generatePassword } from "../lib/utils";
 
@@ -12,6 +12,12 @@ interface Props {
   onSave: (item: Form & { id: string }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   notify: (message: string) => void;
+  /** Shown above the list, e.g. totals. */
+  summary?: ReactNode;
+  /** Extra content inside each item, e.g. payment progress. */
+  renderDetails?: (item: AnyItem) => ReactNode;
+  /** List order (defaults to alphabetical). */
+  compare?: (a: AnyItem, b: AnyItem) => number;
 }
 
 function emptyForm(section: SectionDef): Form {
@@ -30,6 +36,9 @@ export function ItemSection({
   onSave,
   onDelete,
   notify,
+  summary,
+  renderDetails,
+  compare,
 }: Props) {
   const [form, setForm] = useState<Form | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -39,9 +48,9 @@ export function ItemSection({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const sorted = [...items].sort((a, b) =>
-      section.primary(asRecord(a)).localeCompare(section.primary(asRecord(b)))
-    );
+    const byName = (a: AnyItem, b: AnyItem) =>
+      section.primary(asRecord(a)).localeCompare(section.primary(asRecord(b)));
+    const sorted = [...items].sort((a, b) => compare?.(a, b) || byName(a, b));
     if (!q) return sorted;
     return sorted.filter((item) => {
       const r = asRecord(item);
@@ -50,7 +59,7 @@ export function ItemSection({
         .toLowerCase()
         .includes(q);
     });
-  }, [items, query, section]);
+  }, [items, query, section, compare]);
 
   function openNew() {
     setEditingId(null);
@@ -76,9 +85,10 @@ export function ItemSection({
   async function submit() {
     if (!form) return;
 
-    const trimmed: Form = Object.fromEntries(
+    const cleaned: Form = Object.fromEntries(
       Object.entries(form).map(([k, v]) => [k, k === "content" || k === "notes" ? v : v.trim()])
     );
+    const trimmed = section.prepare?.(cleaned) ?? cleaned;
 
     const missing = section.fields.find((f) => f.required && !trimmed[f.key]?.trim());
     if (missing) {
@@ -163,11 +173,13 @@ export function ItemSection({
         </div>
       )}
 
+      {items.length > 0 && summary}
+
       {items.length > 0 && (
         <input
           className="search-input"
           type="search"
-          placeholder={`Search ${section.title.toLowerCase()}…`}
+          placeholder={`Search ${section.title}…`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           autoComplete="off"
@@ -215,14 +227,18 @@ export function ItemSection({
                     );
                   })}
 
+                {renderDetails?.(item)}
+
                 {section.meta?.(r) && <small>{section.meta(r)}</small>}
                 {isRevealed && r.notes && <p className="item-notes">{r.notes}</p>}
               </div>
 
               <div className="item-actions">
-                <button onClick={() => toggleReveal(item.id)}>
-                  {isRevealed ? "Hide" : "Show"}
-                </button>
+                {(section.shownSecrets.length > 0 || r.notes) && (
+                  <button onClick={() => toggleReveal(item.id)}>
+                    {section.shownSecrets.length === 0 ? (isRevealed ? "Hide notes" : "Notes") : isRevealed ? "Hide" : "Show"}
+                  </button>
+                )}
                 <button onClick={() => openEdit(item)}>Edit</button>
                 <button className="danger-button" onClick={() => remove(item)} disabled={busy}>
                   Delete
@@ -239,8 +255,8 @@ export function ItemSection({
         {items.length === 0 && !form && (
           <div className="empty-large">
             <div>{section.icon}</div>
-            <h3>No {section.title.toLowerCase()} yet</h3>
-            <p>Add your first {section.singular.toLowerCase()} to your encrypted vault.</p>
+            <h3>No {section.title} yet</h3>
+            <p>Add your first {section.singular} to your encrypted vault.</p>
             <button className="primary-button" onClick={openNew}>
               + Add {section.singular}
             </button>
@@ -309,11 +325,11 @@ function FieldInput({
       <div className="input-with-actions">
         <input
           id={id}
-          type={masked ? "password" : "text"}
+          type={masked ? "password" : field.kind === "date" ? "date" : "text"}
           value={field.format ? field.format(value) : value}
           onChange={(e) => handle(e.target.value)}
           placeholder={field.placeholder}
-          inputMode={field.kind === "numeric" ? "numeric" : undefined}
+          inputMode={field.kind === "numeric" ? "numeric" : field.kind === "money" ? "decimal" : undefined}
           autoComplete={field.secret ? "new-password" : "off"}
           spellCheck={false}
         />

@@ -40,6 +40,20 @@ Google Drive.
 - **Copy to clipboard** with automatic clipboard wipe (15–120 s).
 - Dashboard: item counts, upcoming credit-card payment days, cards expiring soon.
 
+**EMI tracker**
+- Loan amount, rate, number of EMIs and first EMI date; the monthly EMI is
+  calculated if you leave it blank (reducing balance).
+- One tap marks the next EMI as paid (with undo). Shows progress, amount left,
+  and what is due or overdue.
+
+**Money lent tracker**
+- Who has your money, how much, since when and when it is due back.
+- Record part repayments; the pending balance updates itself. Interest is not
+  calculated.
+
+EMIs and money due back also appear on the dashboard. Each payment is stored as
+its own encrypted item, so payments recorded on two devices are both kept.
+
 **Locking**
 - Auto-lock after 1 / 5 / 10 / 15 / 30 minutes of inactivity.
 - Locks immediately when the app is minimised (desktop), sent to the
@@ -51,7 +65,8 @@ Google Drive.
 - **Google Drive sync** in the hidden `appDataFolder` (`drive.appdata` scope):
   download → decrypt → **merge item-by-item on the device** (newest edit wins,
   deletions tracked) → re-encrypt → upload. Password changes propagate.
-- **Restore from Google Drive** on a new device.
+- **Sign in with Google** is all a user does: on a new device it finds and
+  restores the vault, and after the first sign-in changes sync automatically.
 - Google sign-in is per session; the access token lives in memory only.
 
 **Platform hardening**
@@ -96,6 +111,12 @@ npm install
 
 ## Google Cloud setup (for Drive sync)
 
+**Only the person who builds the apps does this, once.** Google requires every
+app that offers "Sign in with Google" to be registered. The result is built into
+the installer and APK, so people using the apps just click the button and never
+see a key or a setting. If it is skipped, the apps work but have no Google sign-in,
+and the build prints a warning.
+
 All client IDs must be in the **same Google Cloud project** — Drive's hidden
 app folder is shared only within one project, which is how the laptop and
 phone see the same vault.
@@ -122,8 +143,10 @@ Get the Android SHA-1 from your release key:
 keytool -list -v -keystore securevault\android\securevault-release.jks -alias securevault
 ```
 
-Google may show "Google hasn't verified this app" while the project is in
-testing mode — expected for a personal app; continue as the test user.
+**Letting other people sign in:** while the project is in *Testing*, only the
+test users you listed can sign in. To open it to anyone, use **Publish app** on
+the consent screen (Audience) page. SecureVault asks only for its own hidden
+Drive folder, not the user's files.
 
 ---
 
@@ -135,7 +158,7 @@ npm run desktop:build   # installer
 ```
 
 Installers are written to `securevault/src-tauri/target/release/bundle/`:
-`msi/SecureVault_0.1.0_x64_en-US.msi` and `nsis/SecureVault_0.1.0_x64-setup.exe`.
+`msi/SecureVault_0.2.0_x64_en-US.msi` and `nsis/SecureVault_0.2.0_x64-setup.exe`.
 Run either one; SecureVault then appears in the Start menu. The installer is
 not code-signed, so Windows SmartScreen shows "unknown publisher" the first
 time (More info → Run anyway).
@@ -170,9 +193,9 @@ stays on the phone.
 
 The browser vault you used at `localhost:5173` lives in that browser's
 storage; the apps have their own. Move it once with either:
-- **Drive:** in the browser, Security → Connect Google Drive → Sync now; then in
-  each app, *Restore from Google Drive* and unlock with the same password.
-- **Backup file:** browser → Security → Export backup; app → *Import encrypted backup*.
+- **Drive:** in the browser, Security → Sign in with Google; then in
+  each app, *Sign in with Google* and unlock with the same password.
+- **Backup file:** browser → Security → Export backup; app → *Open a backup file*.
 
 ---
 
@@ -215,20 +238,21 @@ npm test && npm run lint && npm run build:native
 | 6 | Security → Export backup | Native *Save as* dialog; file contains only ciphertext |
 | 7 | Close and reopen the app; try a wrong password | "Incorrect master password", then the right one unlocks |
 | 8 | Security → Change master password, reopen | Only the new password works |
-| 9 | Security → Connect Google Drive | Browser opens Google; after approving, "Synced with Google Drive" |
+| 9 | Click **Sign in to sync** at the top | Browser opens Google; after approving, "Synced with Google Drive" |
 
 ### 3. Android app
 
 | # | Do this | Expect |
 |---|---|---|
 | 1 | Install the APK, open SecureVault | Padlock icon and splash |
-| 2 | On the create screen choose **Restore from Google Drive** | Native Google account picker, then Drive permission; vault downloads |
+| 2 | On the first screen choose **Sign in with Google** | Native Google account picker, then Drive permission; vault downloads |
 | 3 | Unlock with the same master password as the laptop | Laptop's items appear |
 | 4 | Try a screenshot; open the recent-apps view | Screenshot blocked; preview blank |
 | 5 | Switch to another app and back | Vault is locked |
-| 6 | Turn on **Sync automatically**, add an item on mobile data | On the laptop, *Sync now* shows it |
+| 6 | Add an item on mobile data | On the laptop, *Sync now* shows it |
 | 7 | Delete an item on the laptop and sync; sync the phone | It disappears on the phone |
 | 8 | Security → Export backup | Share sheet opens with the `.json` |
+| 9 | Add an EMI, mark it paid; add money lent, record a part repayment | Progress and balance update; both sync to the laptop |
 
 ---
 
