@@ -18,7 +18,7 @@ export interface Card extends VaultItemBase {
   creditLimit?: string;
   billingDate?: string;
   paymentDueDate?: string;
-  /** Current bill in rupees; the user updates it each month. */
+  /** Current bill in rupees; cleared when the bill is marked as paid. */
   amountDue?: string;
   notes?: string;
 }
@@ -84,13 +84,15 @@ export interface Loan extends VaultItemBase {
  * separate items so payments recorded on two devices both survive a merge.
  */
 export interface Payment extends VaultItemBase {
-  /** The Emi or Loan this belongs to. */
+  /** The Emi, Loan or Card this belongs to. */
   parentId: string;
   amount: string;
   /** YYYY-MM-DD */
   date: string;
   /** EMI payments only: which instalment (1-based). */
   instalment?: string;
+  /** Card bills only: the month the bill was due, YYYY-MM. */
+  billMonth?: string;
   note?: string;
 }
 

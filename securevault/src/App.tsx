@@ -13,7 +13,7 @@ import {
   type EncryptedVault,
 } from "./crypto/vaultCrypto";
 import { loadEncryptedVault, saveEncryptedVault } from "./storage/vaultStorage";
-import { createEmptyVault, type CollectionKey, type Emi, type Loan, type Payment, type VaultData } from "./types/vault";
+import { createEmptyVault, type Card, type CollectionKey, type Emi, type Loan, type Payment, type VaultData } from "./types/vault";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
 import { SessionLock } from "./lib/sessionLock";
 import { encryptedBackupFile, newPasswordProblem, readEncryptedBackup } from "./lib/utils";
@@ -36,8 +36,9 @@ import { ItemSection } from "./components/ItemSection";
 import { PasswordPrompt } from "./components/PasswordPrompt";
 import { SecurityView } from "./components/SecurityView";
 import { SECTIONS, type AnyItem, type SectionKey } from "./components/sections";
-import { EmiDetails, EmiSummary, LoanDetails, LoanSummary } from "./components/Trackers";
+import { CardDetails, EmiDetails, EmiSummary, LoanDetails, LoanSummary } from "./components/Trackers";
 import { emiStatus, loanStatus } from "./lib/money";
+import { withBillPaid, withBillUnpaid } from "./lib/cardBills";
 
 type Page = "dashboard" | SectionKey | "security";
 
@@ -619,6 +620,18 @@ export default function App() {
     }
   }
 
+  async function updateBill(change: (current: VaultData, now: string) => VaultData, message: string) {
+    setBusy(true);
+    try {
+      await persist((current) => change(current, new Date().toISOString()));
+      notify(message);
+    } catch (err) {
+      setError(errorMessage(err, "Could not save. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function changePassword(current: string, next: string, confirm: string): Promise<boolean> {
     setError("");
     const problem = newPasswordProblem(next, confirm);
@@ -810,8 +823,21 @@ export default function App() {
     onRemovePayment: (id: string) => deleteItem("payments", id, "Payment removed."),
   };
 
-  /** Payment tracking added to the EMI and Money Lent pages. */
+  /** Payment tracking added to the Cards, EMI and Money Lent pages. */
   const trackerProps = (key: SectionKey) => {
+    if (key === "cards") {
+      return {
+        renderDetails: (i: AnyItem) => (
+          <CardDetails
+            card={i as Card}
+            payments={vault.payments}
+            busy={busy}
+            onPaid={(id, month) => updateBill((v, now) => withBillPaid(v, id, month, now), "Bill marked as paid.")}
+            onUndo={(id) => updateBill((v, now) => withBillUnpaid(v, id, now), "Payment removed.")}
+          />
+        ),
+      };
+    }
     if (key === "emis") {
       // Soonest due first, finished ones last.
       const order = (i: AnyItem) => emiStatus(i as Emi, vault.payments).next?.dueDate ?? "9999";

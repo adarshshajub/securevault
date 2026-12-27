@@ -8,6 +8,7 @@ import type {
   SecureNote,
   VaultData,
 } from "../types/vault";
+import { hasBills } from "../lib/cardBills";
 import { calculateEmi, formatMoney, isDate } from "../lib/money";
 import { formatCardNumber, maskNumber } from "../lib/utils";
 
@@ -98,7 +99,8 @@ export const SECTIONS: SectionDef[] = [
     meta: (i) => [
         i.cardType,
         i.expiryMonth && i.expiryYear && `Expires ${i.expiryMonth}/${i.expiryYear}`,
-        Number(i.amountDue) > 0 && `${formatMoney(Number(i.amountDue))} due`,
+        // Cards with a due day show it with the bill instead.
+        !hasBills(i as unknown as Card) && Number(i.amountDue) > 0 && `${formatMoney(Number(i.amountDue))} due`,
       ]
         .filter(Boolean)
         .join(" • "),
