@@ -23,7 +23,29 @@ describe("generatePassword", () => {
 
 describe("newPasswordProblem", () => {
   it("accepts passphrases and mixed passwords", () => {
-    for (const p of ["correct horse battery staple", "Tr1cky-Enough", "river-lamp-orbit-tin"]) expect(newPasswordProblem(p, p)).toBeNull();
+    for (const p of ["correct horse battery staple", "river-lamp-orbit-tin", "correcthorsebatterystaple", "vT9#kq2LmX4!zR"]) expect(newPasswordProblem(p, p)).toBeNull();
+  });
+
+  it("accepts passwords from a generator", () => {
+    for (let i = 0; i < 100; i++) {
+      const p = generatePassword(20);
+      expect(newPasswordProblem(p, p), p).toBeNull();
+    }
+  });
+
+  it("rejects names and places it has no list of", () => {
+    for (const p of [
+      "Priyasharma1",
+      "Priya@Sharma#1",
+      "PriyaSharmaPunjab",
+      "Bangalore-Mumbai",
+      "B@ngal0re-Mumb@i",
+      "Ludhiana-Punjab-7",
+      "Tr1cky-Enough",
+      "hello hello hello hello",
+    ]) {
+      expect(newPasswordProblem(p, p), p).not.toBeNull();
+    }
   });
 
   it("rejects short, simple, repetitive or mismatched ones", () => {

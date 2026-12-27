@@ -41,13 +41,15 @@ Google Drive.
 
 **Vault items**
 - **Cards**, **bank accounts**, **banking logins** (with a random password
-  generator) and **secure notes**. CVVs are deliberately not stored.
+  generator) and **secure notes**. Card number and expiry are optional; CVVs are
+  deliberately not stored.
 - Masked by default, Show/Hide, search, edit, delete with confirm.
 - **Copy to clipboard** with automatic clipboard wipe (15–120 s), done in native
   code so it works while you are in another app. On Windows, copies also stay out
   of clipboard history (Win+V). Some phone keyboards keep their own history,
   which Android does not let other apps clear.
-- Dashboard: item counts, upcoming credit-card payment days, cards expiring soon.
+- Dashboard: item counts, unpaid card bills and EMIs that are overdue or due
+  in the next 30 days, cards expiring soon.
 
 **EMI tracker**
 - Loan amount, rate, number of EMIs and first EMI date; the monthly EMI is
@@ -55,12 +57,17 @@ Google Drive.
 - One tap marks the next EMI as paid (with undo). Shows progress, amount left,
   and what is due or overdue.
 
+**Credit card bills**
+- For credit cards with a payment due day: one tap marks this month's bill as
+  paid (with undo). Shows pending, paid or overdue; the amount is cleared for the
+  next bill.
+
 **Money lent tracker**
 - Who has your money, how much, since when and when it is due back.
 - Record part repayments; the pending balance updates itself. Interest is not
   calculated.
 
-EMIs and money due back also appear on the dashboard. Each payment is stored as
+Card bills, EMIs and money due back also appear on the dashboard. Each payment is stored as
 its own encrypted item, so payments recorded on two devices are both kept.
 
 **Locking**
@@ -70,6 +77,7 @@ its own encrypted item, so payments recorded on two devices are both kept.
 
 **Backup & sync**
 - **Export / import encrypted backup** (`.json`; needs the master password).
+  A backup or Drive copy replaces the vault only after its password opens it.
   Desktop uses a native *Save as* dialog; Android uses the share sheet.
 - **Google Drive sync** in the hidden `appDataFolder` (`drive.appdata` scope):
   download → decrypt → **merge item-by-item on the device** (newest edit wins,
@@ -170,7 +178,7 @@ npm run desktop:build   # installer
 ```
 
 Installers are written to `securevault/src-tauri/target/release/bundle/`:
-`msi/SecureVault_1.1.0_x64_en-US.msi` and `nsis/SecureVault_1.1.0_x64-setup.exe`.
+`msi/SecureVault_1.3.1_x64_en-US.msi` and `nsis/SecureVault_1.3.1_x64-setup.exe`.
 Run either one; SecureVault then appears in the Start menu. The installer is
 not code-signed, so Windows SmartScreen shows "unknown publisher" the first
 time (More info → Run anyway).

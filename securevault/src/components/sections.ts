@@ -8,12 +8,15 @@ import type {
   SecureNote,
   VaultData,
 } from "../types/vault";
-import { calculateEmi, isDate } from "../lib/money";
+import { hasBills } from "../lib/cardBills";
+import { calculateEmi, formatMoney, isDate } from "../lib/money";
 import { formatCardNumber, maskNumber } from "../lib/utils";
 
 export interface FieldDef {
   key: string;
   label: string;
+  /** Used outside the form (defaults to the label). */
+  shortLabel?: string;
   required?: boolean;
   /** Masked in forms and lists; revealed/copied on demand. */
   secret?: boolean;
@@ -65,7 +68,7 @@ export const SECTIONS: SectionDef[] = [
     title: "Cards",
     singular: "Card",
     icon: "💳",
-    hint: "Card numbers are masked by default. CVVs are never stored.",
+    hint: "Card number and expiry are optional. Numbers are masked by default, and CVVs are never stored.",
     fields: [
       { key: "name", label: "Card name", required: true, placeholder: "HDFC Regalia" },
       { key: "bank", label: "Bank", required: true, placeholder: "HDFC Bank" },
@@ -73,8 +76,8 @@ export const SECTIONS: SectionDef[] = [
       { key: "cardType", label: "Card type", kind: "select", options: ["Credit", "Debit"] },
       {
         key: "cardNumber",
-        label: "Card number",
-        required: true,
+        label: "Card number (optional)",
+        shortLabel: "Card number",
         secret: true,
         kind: "numeric",
         full: true,
@@ -83,21 +86,32 @@ export const SECTIONS: SectionDef[] = [
         format: formatCardNumber,
         display: (v, revealed) => (revealed ? formatCardNumber(v) : maskNumber(v)),
       },
-      { key: "expiryMonth", label: "Expiry month (MM)", required: true, kind: "numeric", placeholder: "08", parse: digits(2) },
-      { key: "expiryYear", label: "Expiry year (YY)", required: true, kind: "numeric", placeholder: "29", parse: digits(2) },
+      { key: "expiryMonth", label: "Expiry month (MM, optional)", kind: "numeric", placeholder: "08", parse: digits(2) },
+      { key: "expiryYear", label: "Expiry year (YY, optional)", kind: "numeric", placeholder: "29", parse: digits(2) },
       { key: "creditLimit", label: "Credit limit", placeholder: "₹200000" },
       { key: "billingDate", label: "Billing day", kind: "numeric", placeholder: "15", parse: digits(2) },
       { key: "paymentDueDate", label: "Payment due day", kind: "numeric", placeholder: "05", parse: digits(2) },
+      { key: "amountDue", label: "Amount due (₹)", kind: "money", placeholder: "12500", parse: money },
       { key: "notes", label: "Notes", kind: "textarea", full: true },
     ],
     primary: (i) => i.name,
     secondary: (i) => i.bank,
-    meta: (i) => `${i.cardType} • Expires ${i.expiryMonth}/${i.expiryYear}`,
+    meta: (i) => [
+        i.cardType,
+        i.expiryMonth && i.expiryYear && `Expires ${i.expiryMonth}/${i.expiryYear}`,
+        // Cards with a due day show it with the bill instead.
+        !hasBills(i as unknown as Card) && Number(i.amountDue) > 0 && `${formatMoney(Number(i.amountDue))} due`,
+      ]
+        .filter(Boolean)
+        .join(" • "),
     shownSecrets: ["cardNumber"],
     validate: (f) => {
-      if (f.cardNumber.length < 12 || f.cardNumber.length > 19) {
-        return "Please enter a valid card number (12–19 digits).";
+      if (f.cardNumber && (f.cardNumber.length < 12 || f.cardNumber.length > 19)) {
+        return "Please enter a valid card number (12–19 digits), or leave it empty.";
       }
+      if (f.amountDue && Number.isNaN(Number(f.amountDue))) return "Please enter a valid amount due, or leave it empty.";
+      if (!f.expiryMonth && !f.expiryYear) return null;
+      if (!f.expiryMonth || !f.expiryYear) return "Enter both the expiry month and year, or leave both empty.";
       const month = Number(f.expiryMonth);
       if (month < 1 || month > 12) return "Expiry month must be between 01 and 12.";
       return null;

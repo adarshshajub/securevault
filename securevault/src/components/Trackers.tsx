@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { Emi, Loan, Payment } from "../types/vault";
+import type { Card, Emi, Loan, Payment } from "../types/vault";
+import { cardBill } from "../lib/cardBills";
 import {
   daysBetween,
   dueLabel,
@@ -111,6 +112,58 @@ export function EmiDetails({ emi, payments, busy, onAddPayment, onRemovePayment 
         {lastPayment && (
           <button className="link-button" disabled={busy} onClick={() => onRemovePayment(lastPayment.id)}>
             Undo EMI {lastPayment.instalment}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Credit card bills ---------- */
+
+interface CardDetailsProps {
+  card: Card;
+  payments: Payment[];
+  busy: boolean;
+  onPaid: (cardId: string, month: string) => Promise<void>;
+  onUndo: (paymentId: string) => Promise<void>;
+}
+
+export function CardDetails({ card, payments, busy, onPaid, onUndo }: CardDetailsProps) {
+  const bill = cardBill(card, payments);
+  if (!bill) return null;
+
+  const { payment, lastPayment } = bill;
+  const days = daysBetween(todayIso(), bill.dueDate);
+  const amount = Number(payment ? payment.amount : card.amountDue);
+
+  return (
+    <div className="tracker">
+      <div className="tracker-line">
+        <strong>{amount > 0 ? `${formatMoney(amount)} bill` : "Card bill"}</strong>
+        {payment ? (
+          <span className="badge badge-good">Paid</span>
+        ) : (
+          <span className={days < 0 ? "badge badge-bad" : days <= 3 ? "badge badge-warn" : "badge"}>
+            Pending • {dueLabel(days)}
+          </span>
+        )}
+      </div>
+
+      <small>
+        Due {formatDate(bill.dueDate)}
+        {payment && ` • Paid on ${formatDate(payment.date)}`}
+      </small>
+
+      <div className="tracker-actions">
+        {!payment && (
+          <button className="secondary-button" disabled={busy} onClick={() => onPaid(card.id, bill.month)}>
+            ✓ Mark as paid
+          </button>
+        )}
+        {lastPayment && (
+          <button className="link-button" disabled={busy} onClick={() => onUndo(lastPayment.id)}>
+            {payment ? "Undo" : `Undo last payment (${formatDate(lastPayment.date)})`}
           </button>
         )}
       </div>

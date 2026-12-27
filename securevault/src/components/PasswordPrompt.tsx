@@ -1,13 +1,20 @@
 import { useState } from "react";
 
 interface Props {
+  title: string;
+  /** What the password is for and what happens next. */
+  message: string;
+  submitLabel: string;
+  busyLabel: string;
+  cancelLabel: string;
   busy: boolean;
   onSubmit: (password: string) => void;
   onCancel: () => void;
 }
 
-/** Shown when the copy in Google Drive is locked with a different master password. */
-export function RemotePasswordPrompt({ busy, onSubmit, onCancel }: Props) {
+/** Asks for the master password of a vault other than the open one. */
+export function PasswordPrompt(props: Props) {
+  const { busy, onSubmit, onCancel } = props;
   const [password, setPassword] = useState("");
 
   return (
@@ -19,14 +26,11 @@ export function RemotePasswordPrompt({ busy, onSubmit, onCancel }: Props) {
           if (password && !busy) onSubmit(password);
         }}
       >
-        <h3>Enter the other device's master password</h3>
-        <p>
-          The copy in Google Drive has a different master password, usually because you changed it on another device.
-          Enter that password to combine it with this device's vault. If you didn't change it, choose Not now.
-        </p>
-        <label htmlFor="remote-password">Master password of the Google copy</label>
+        <h3>{props.title}</h3>
+        <p>{props.message}</p>
+        <label htmlFor="other-password">Master password of that copy</label>
         <input
-          id="remote-password"
+          id="other-password"
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
@@ -34,11 +38,11 @@ export function RemotePasswordPrompt({ busy, onSubmit, onCancel }: Props) {
           autoFocus
         />
         <div className="form-actions">
-          <button type="button" onClick={onCancel}>
-            Not now
+          <button type="button" onClick={onCancel} disabled={busy}>
+            {props.cancelLabel}
           </button>
           <button type="submit" className="primary-button" disabled={busy || !password}>
-            {busy ? "Syncing…" : "Sync"}
+            {busy ? props.busyLabel : props.submitLabel}
           </button>
         </div>
       </form>

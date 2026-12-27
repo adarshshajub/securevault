@@ -17,6 +17,16 @@ const ARGON2_HASH_LENGTH = 32;
 /** Refuse KDF settings weaker than this when reading a vault file. */
 const MIN_MEMORY_KIB = 19 * 1024;
 const MIN_ITERATIONS = 2;
+/**
+ * And stronger than this: a crafted file could otherwise exhaust the memory
+ * or hang the app. Leaves room to double the settings above.
+ */
+const MAX_MEMORY_KIB = 128 * 1024;
+const MAX_ITERATIONS = 6;
+const MAX_PARALLELISM = 4;
+
+/** Vault files larger than this are refused. */
+export const MAX_VAULT_FILE_BYTES = 20 * 1024 * 1024;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -280,6 +290,20 @@ export async function decryptVaultData(
   return normalizeVault(JSON.parse(decoder.decode(plaintext)));
 }
 
+/**
+ * Open a vault file with its master password and return it in the current
+ * format. Throws if the password is wrong or the file is damaged, so call
+ * this before letting a file replace a working vault.
+ */
+export async function openVaultFile(
+  file: EncryptedVault,
+  password: string
+): Promise<{ encrypted: EncryptedVault; data: VaultData; key: CryptoKey }> {
+  const key = await unwrapVaultKey(file, password);
+  const data = await decryptVaultData(file, key);
+  return { encrypted: isAuthenticated(file) ? file : await buildEncryptedVault(data, key, file), data, key };
+}
+
 /** Build the complete encrypted vault object. */
 export async function buildEncryptedVault(
   vault: VaultData,
@@ -304,25 +328,28 @@ export function isEncryptedVault(value: unknown): value is EncryptedVault {
 
   const v = value as Partial<EncryptedVault>;
   const isString = (s: unknown) => typeof s === "string" && s.length > 0;
+  /** Base64 of exactly this many bytes. */
+  const isBytes = (s: unknown, length: number) =>
+    typeof s === "string" && s.length === Math.ceil(length / 3) * 4 && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
 
   return (
     (v.version === VAULT_VERSION || v.version === LEGACY_VERSION) &&
     v.kdf?.algorithm === "Argon2id" &&
-    isString(v.kdf.salt) &&
+    isBytes(v.kdf.salt, 16) &&
     Number.isInteger(v.kdf.memoryKiB) &&
     v.kdf.memoryKiB >= MIN_MEMORY_KIB &&
-    v.kdf.memoryKiB <= 1024 * 1024 &&
+    v.kdf.memoryKiB <= MAX_MEMORY_KIB &&
     Number.isInteger(v.kdf.iterations) &&
     v.kdf.iterations >= MIN_ITERATIONS &&
-    v.kdf.iterations <= 20 &&
+    v.kdf.iterations <= MAX_ITERATIONS &&
     Number.isInteger(v.kdf.parallelism) &&
     v.kdf.parallelism >= 1 &&
-    v.kdf.parallelism <= 16 &&
+    v.kdf.parallelism <= MAX_PARALLELISM &&
     v.keyEncryption?.algorithm === "AES-256-GCM" &&
-    isString(v.keyEncryption.iv) &&
-    isString(v.keyEncryption.wrappedVaultKey) &&
+    isBytes(v.keyEncryption.iv, 12) &&
+    isBytes(v.keyEncryption.wrappedVaultKey, 48) &&
     v.vaultEncryption?.algorithm === "AES-256-GCM" &&
-    isString(v.vaultEncryption.iv) &&
+    isBytes(v.vaultEncryption.iv, 12) &&
     isString(v.vaultEncryption.ciphertext)
   );
 }
