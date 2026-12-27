@@ -1,4 +1,4 @@
-import { isEncryptedVault, type EncryptedVault } from "../crypto/vaultCrypto";
+import { isEncryptedVault, MAX_VAULT_FILE_BYTES, type EncryptedVault } from "../crypto/vaultCrypto";
 
 export function maskNumber(value: string, visibleDigits = 4): string {
   const cleaned = value.replace(/\s/g, "");
@@ -48,20 +48,51 @@ function unpredictableLength(password: string): number {
   return guessable.filter((g) => !g).length + chunks;
 }
 
-/** Rough strength hint: length plus character variety. */
+/**
+ * A cautious estimate, in bits, of how hard a password is to guess. Any run of
+ * letters is treated as words or names from a list the attacker has, because
+ * no built-in list could cover every name and place.
+ */
+function guessBits(password: string): number {
+  // Undo letter swaps inside words: "B@ngal0re" is still one word.
+  const text = password.replace(/(?<=\p{L})[013457@$!](?=\p{L})/gu, (c) => LETTER_SWAPS[c]);
+  const seen = new Set<string>();
+  let bits = 0;
+
+  for (const [run] of text.matchAll(/[\p{L}\p{M}]+|\d+|[^\p{L}\p{M}\d]/gu)) {
+    const isNew = !seen.has(run.toLowerCase());
+    seen.add(run.toLowerCase());
+
+    if (!isNew) bits += 1;
+    else if (/\d/.test(run)) bits += run.length * 3.3;
+    else if (!/\p{L}/u.test(run)) bits += 5;
+    else {
+      const letters = run.length * 4.7;
+      const words = Math.min(letters, (run.length <= 9 ? 1 : Math.ceil(run.length / 7)) * 12);
+      const vowels = run.match(/[aeiou]/gi)?.length ?? 0;
+      // Lower case, Capitalised, JoinedWords or CAPITALS are how words are written.
+      if (/^(?:\p{Lu}?[^\p{Lu}]*(?:\p{Lu}[^\p{Lu}]{2,})*|\p{Lu}+)$/u.test(run)) bits += words;
+      // Odd capitals: a disguised word if it has enough vowels, else random letters.
+      else bits += vowels / run.length < 0.3 ? letters : Math.min(letters, words + run.length * 1.5);
+    }
+  }
+
+  return bits;
+}
+
+/** Below this a stolen vault file could realistically be guessed open. */
+const MIN_GUESS_BITS = 44;
+
+/** Strength hint for a new master password. Level 2 and up is accepted. */
 export function passwordStrength(password: string): { label: string; level: number } {
   if (!password) return { label: "", level: 0 };
+  const bits = guessBits(password);
   // "aaaaaaaaaaaaaaaa" is long but trivial to guess.
-  if (new Set(password).size < 6 || unpredictableLength(password) < 9) return { label: "Too weak", level: 1 };
-  const variety = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(password)).length;
-  const score = (password.length >= 12 ? 1 : 0) + (password.length >= 16 ? 1 : 0) + (variety >= 3 ? 1 : 0) + (variety === 4 ? 1 : 0);
-  return [
-    { label: "Too weak", level: 1 },
-    { label: "Weak", level: 1 },
-    { label: "Fair", level: 2 },
-    { label: "Good", level: 3 },
-    { label: "Strong", level: 4 },
-  ][score];
+  if (new Set(password).size < 6 || unpredictableLength(password) < 9 || bits < MIN_GUESS_BITS) {
+    return { label: "Too easy to guess", level: 1 };
+  }
+  if (bits < 55) return { label: "Fair", level: 2 };
+  return bits < 70 ? { label: "Good", level: 3 } : { label: "Strong", level: 4 };
 }
 
 const MIN_PASSWORD_LENGTH = 12;
@@ -72,7 +103,7 @@ export function newPasswordProblem(password: string, confirm: string): string | 
     return `Use a master password with at least ${MIN_PASSWORD_LENGTH} characters.`;
   }
   if (passwordStrength(password).level < 2) {
-    return "That master password is too easy to guess. Avoid common words, years and sequences like 1234. Use 16 or more characters (a few random words work well), or mix capitals, numbers and symbols.";
+    return "That master password is too easy to guess. Use at least four unrelated words, such as river lamp orbit tin, but choose your own. Names, places, years and sequences like 1234 are easy to guess.";
   }
   return password === confirm ? null : "Passwords do not match.";
 }
@@ -123,7 +154,7 @@ export function encryptedBackupFile(vault: EncryptedVault): { name: string; cont
 }
 
 export async function readEncryptedBackup(file: File): Promise<EncryptedVault> {
-  if (file.size > 20 * 1024 * 1024) {
+  if (file.size > MAX_VAULT_FILE_BYTES) {
     throw new Error("That file is too large to be a SecureVault backup.");
   }
 

@@ -5,6 +5,7 @@ import {
   decryptVaultData,
   generateVaultKey,
   isEncryptedVault,
+  openVaultFile,
   unwrapVaultKey,
   type EncryptedVault,
 } from "./vaultCrypto";
@@ -123,6 +124,36 @@ describe("isEncryptedVault", () => {
     expect(isEncryptedVault({ ...enc, kdf: { ...enc.kdf, memoryKiB: 1024 } })).toBe(false);
     expect(isEncryptedVault({ ...enc, kdf: { ...enc.kdf, iterations: 1 } })).toBe(false);
     expect(isEncryptedVault({ ...enc, version: 1 })).toBe(false);
+  });
+});
+
+describe("crafted vault files", () => {
+  it("refuses settings that would hang or crash the app", async () => {
+    const { enc } = await makeVault();
+    const withKdf = (kdf: Partial<EncryptedVault["kdf"]>) => ({ ...enc, kdf: { ...enc.kdf, ...kdf } });
+    expect(isEncryptedVault(withKdf({ memoryKiB: 1024 * 1024 }))).toBe(false);
+    expect(isEncryptedVault(withKdf({ iterations: 20 }))).toBe(false);
+    expect(isEncryptedVault(withKdf({ parallelism: 16 }))).toBe(false);
+    expect(isEncryptedVault(withKdf({ salt: "A".repeat(4000) }))).toBe(false);
+    // Room for stronger settings in a later version.
+    expect(isEncryptedVault(withKdf({ memoryKiB: 128 * 1024, iterations: 6 }))).toBe(true);
+  });
+
+  it("refuses keys and IVs of the wrong size", async () => {
+    const { enc } = await makeVault();
+    expect(isEncryptedVault({ ...enc, keyEncryption: { ...enc.keyEncryption, wrappedVaultKey: "AAAA" } })).toBe(false);
+    expect(isEncryptedVault({ ...enc, vaultEncryption: { ...enc.vaultEncryption, iv: "AAAA" } })).toBe(false);
+  });
+
+  it("are not opened when they only look right", async () => {
+    const { enc } = await makeVault(sample());
+    const bad = { ...enc, keyEncryption: { ...enc.keyEncryption, wrappedVaultKey: btoa("x".repeat(48)) } };
+    expect(isEncryptedVault(bad)).toBe(true);
+    await expect(openVaultFile(bad, PASSWORD)).rejects.toThrow();
+    await expect(openVaultFile(enc, "wrong password!!")).rejects.toThrow();
+
+    const opened = await openVaultFile(enc, PASSWORD);
+    expect(opened.data.cards).toHaveLength(1);
   });
 });
 

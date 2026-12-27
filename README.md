@@ -70,6 +70,7 @@ its own encrypted item, so payments recorded on two devices are both kept.
 
 **Backup & sync**
 - **Export / import encrypted backup** (`.json`; needs the master password).
+  A backup or Drive copy replaces the vault only after its password opens it.
   Desktop uses a native *Save as* dialog; Android uses the share sheet.
 - **Google Drive sync** in the hidden `appDataFolder` (`drive.appdata` scope):
   download → decrypt → **merge item-by-item on the device** (newest edit wins,

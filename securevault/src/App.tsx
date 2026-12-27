@@ -8,6 +8,7 @@ import {
   exportVaultKey,
   generateVaultKey,
   isAuthenticated,
+  openVaultFile,
   unwrapVaultKey,
   type EncryptedVault,
 } from "./crypto/vaultCrypto";
@@ -32,7 +33,7 @@ import { syncVault, VaultKeyMismatchError, withoutRetiredKeys } from "./sync/syn
 import { AuthScreen } from "./components/AuthScreen";
 import { Dashboard } from "./components/Dashboard";
 import { ItemSection } from "./components/ItemSection";
-import { RemotePasswordPrompt } from "./components/RemotePasswordPrompt";
+import { PasswordPrompt } from "./components/PasswordPrompt";
 import { SecurityView } from "./components/SecurityView";
 import { SECTIONS, type AnyItem, type SectionKey } from "./components/sections";
 import { EmiDetails, EmiSummary, LoanDetails, LoanSummary } from "./components/Trackers";
@@ -94,6 +95,9 @@ export default function App() {
   const [driveConnected, setDriveConnected] = useState(false);
   /** Drive's copy has another master password; ask for it. */
   const [askRemotePassword, setAskRemotePassword] = useState(false);
+
+  /** A copy from Drive or a file, waiting for its password before it is used. */
+  const [replacement, setReplacement] = useState<{ vault: EncryptedVault; from: "drive" | "backup" } | null>(null);
 
   // Refs mirror the latest state for async work (sync, timers).
   const encryptedRef = useRef<EncryptedVault | null>(null);
@@ -175,6 +179,7 @@ export default function App() {
     setPage("dashboard");
     setMoreOpen(false);
     setAskRemotePassword(false);
+    setReplacement(null);
     setError("");
   }, [commit]);
 
@@ -384,16 +389,53 @@ export default function App() {
     }
   }
 
-  /** Swap in a different vault and leave it locked. */
-  function replaceVault(next: EncryptedVault) {
-    return exclusive(async () => {
-      await saveEncryptedVault(next);
-      lockVault();
-      commit(next, null, null);
-    });
+  /**
+   * Replace this device's vault with the waiting copy, but only after its
+   * password opens it: a damaged or tampered copy must not destroy a good vault.
+   */
+  async function openReplacement(password: string) {
+    if (!replacement) return;
+    const epoch = lockEpoch.current;
+    setError("");
+    setBusy(true);
+    try {
+      let opened: Awaited<ReturnType<typeof openVaultFile>>;
+      try {
+        opened = await openVaultFile(replacement.vault, password);
+      } catch {
+        setError(
+          "That password doesn't open this copy, or the copy is damaged." +
+            (encryptedRef.current ? " This device's vault has not been changed." : "")
+        );
+        return;
+      }
+
+      const { encrypted: next, data, key } = opened;
+      const replaced = await exclusive(async () => {
+        // Hidden or locked meanwhile: leave everything as it was.
+        if (lockEpoch.current !== epoch) return false;
+        await saveEncryptedVault(next);
+        const hidden = lockEpoch.current !== epoch;
+        // Counts as a lock, so a sync of the old vault can't write it back.
+        lockVault();
+        if (hidden) commit(next, null, null);
+        else commit(next, data, key);
+        return true;
+      });
+      if (!replaced) return;
+
+      setReplacement(null);
+      requestPersistentStorage();
+      notify(replacement.from === "drive" ? "Vault restored from Google Drive." : "Backup imported.");
+      scheduleSync();
+    } catch (err) {
+      setError(errorMessage(err, "Could not save the vault on this device."));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  /** Replace this device's vault with Drive's copy, then ask to unlock it. */
+  /** Fetch Drive's copy to replace this device's vault, once its password is given. */
   async function restoreFromDrive(confirmFirst: boolean) {
     setError("");
     if (
@@ -413,9 +455,8 @@ export default function App() {
         else setNewGoogleAccount(true);
         return;
       }
-      await replaceVault(remote);
-      requestPersistentStorage();
-      notify("Vault restored from Google Drive. Unlock it with the master password you use on your other device.");
+      setAskRemotePassword(false);
+      setReplacement({ vault: remote, from: "drive" });
     } catch (err) {
       setError(errorMessage(err, "Could not restore from Google Drive."));
     } finally {
@@ -637,9 +678,8 @@ export default function App() {
       ) {
         return;
       }
-      await replaceVault(backup);
-      requestPersistentStorage();
-      notify("Backup imported. Unlock it with the master password it was created with.");
+      setAskRemotePassword(false);
+      setReplacement({ vault: backup, from: "backup" });
     } catch (err) {
       setError(errorMessage(err, "Could not import that file."));
     }
@@ -674,6 +714,46 @@ export default function App() {
 
   if (!loaded) {
     return <main className="auth-container" aria-busy="true" />;
+  }
+
+  const replacementPrompt = replacement && (
+    <PasswordPrompt
+      title={replacement.from === "drive" ? "Open the copy from Google Drive" : "Open the backup"}
+      message={
+        (replacement.from === "drive"
+          ? "Enter the master password you use on your other device."
+          : "Enter the master password the backup was made with.") +
+        (encrypted ? " This device's vault is replaced only if the password opens the copy." : "")
+      }
+      submitLabel={encrypted ? "Replace this device's vault" : "Open"}
+      busyLabel="Opening…"
+      cancelLabel="Cancel"
+      busy={busy}
+      onSubmit={openReplacement}
+      onCancel={() => {
+        setReplacement(null);
+        setError("");
+      }}
+    />
+  );
+
+  // First use of this device: nothing is stored until the copy opens.
+  if (replacementPrompt && !encrypted) {
+    return (
+      <>
+        {banners}
+        <main className="auth-container">
+          <div>
+            {replacementPrompt}
+            {error && (
+              <div className="error" role="alert">
+                {error}
+              </div>
+            )}
+          </div>
+        </main>
+      </>
+    );
   }
 
   if (!vault || !vaultKey) {
@@ -812,8 +892,18 @@ export default function App() {
           </div>
         )}
 
-        {askRemotePassword && (
-          <RemotePasswordPrompt
+        {replacementPrompt}
+
+        {askRemotePassword && !replacement && (
+          <PasswordPrompt
+            title="Enter the other device's master password"
+            message={
+              "The copy in Google Drive has a different master password, usually because you changed it on another " +
+              "device. Enter that password to combine it with this device's vault. If you didn't change it, choose Not now."
+            }
+            submitLabel="Sync"
+            busyLabel="Syncing…"
+            cancelLabel="Not now"
             busy={syncing}
             onSubmit={(password) => {
               setError("");

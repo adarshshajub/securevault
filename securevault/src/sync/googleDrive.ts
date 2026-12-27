@@ -6,7 +6,7 @@
  * which only SecureVault can see, using the narrow
  * `drive.appdata` scope. The access token is kept in memory only.
  */
-import { isEncryptedVault, type EncryptedVault } from "../crypto/vaultCrypto";
+import { isEncryptedVault, MAX_VAULT_FILE_BYTES, type EncryptedVault } from "../crypto/vaultCrypto";
 
 import { googleConfigured, revokeGoogleToken, signInToGoogle } from "../platform/googleAuth";
 
@@ -71,16 +71,23 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
   return response;
 }
 
-async function findFile(): Promise<{ id: string; modifiedTime: string } | null> {
+interface DriveFile {
+  id: string;
+  modifiedTime: string;
+  /** In bytes; Google sends it as text. */
+  size?: string;
+}
+
+async function findFile(): Promise<DriveFile | null> {
   const params = new URLSearchParams({
     spaces: "appDataFolder",
     q: `name = '${FILE_NAME}' and trashed = false`,
-    fields: "files(id, modifiedTime)",
+    fields: "files(id, modifiedTime, size)",
     orderBy: "modifiedTime desc",
   });
 
   const response = await driveFetch(`https://www.googleapis.com/drive/v3/files?${params}`);
-  const data = (await response.json()) as { files?: { id: string; modifiedTime: string }[] };
+  const data = (await response.json()) as { files?: DriveFile[] };
 
   return data.files?.[0] ?? null;
 }
@@ -89,6 +96,9 @@ async function findFile(): Promise<{ id: string; modifiedTime: string } | null> 
 export async function downloadVault(): Promise<EncryptedVault | null> {
   const file = await findFile();
   if (!file) return null;
+  if (Number(file.size ?? 0) > MAX_VAULT_FILE_BYTES) {
+    throw new Error("The vault file in Google Drive is too large to be a SecureVault file.");
+  }
 
   const response = await driveFetch(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`
