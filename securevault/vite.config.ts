@@ -1,8 +1,28 @@
 /// <reference types="vitest/config" />
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import { VitePWA } from "vite-plugin-pwa";
+
+// The desktop app's policy is in tauri.conf.json. Capacitor has no setting for
+// one, so the Android build carries it in the page.
+const ANDROID_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join("; ");
+
+const androidCsp: Plugin = {
+  name: "securevault-android-csp",
+  transformIndexHtml: () => [
+    { tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: ANDROID_CSP }, injectTo: "head-prepend" },
+  ],
+};
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -38,6 +58,7 @@ export default defineConfig(({ mode }) => {
 
     plugins: [
       react(),
+      android && androidCsp,
       https && basicSsl(),
       !native &&
       VitePWA({

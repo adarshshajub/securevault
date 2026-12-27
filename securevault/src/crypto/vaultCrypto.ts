@@ -1,7 +1,13 @@
 import { argon2id } from "hash-wasm";
 import { normalizeVault, type VaultData } from "../types/vault";
 
-const VAULT_VERSION = 2;
+/**
+ * Version 3 authenticates the password details (KDF settings and wrapped key)
+ * together with the data. Version 2 files, which did not, can still be read
+ * and are upgraded when they are next saved.
+ */
+const VAULT_VERSION = 3;
+const LEGACY_VERSION = 2;
 
 const ARGON2_MEMORY_KIB = 64 * 1024;
 const ARGON2_ITERATIONS = 3;
@@ -112,18 +118,32 @@ export async function generateVaultKey(): Promise<CryptoKey> {
   );
 }
 
+/** The raw Vault Key as base64. Only ever stored inside the encrypted vault. */
+export async function exportVaultKey(vaultKey: CryptoKey): Promise<string> {
+  return bytesToBase64(new Uint8Array(await crypto.subtle.exportKey("raw", vaultKey)));
+}
+
+export async function importVaultKey(base64: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", base64ToBytes(base64), { name: "AES-GCM" }, true, ["encrypt", "decrypt"]);
+}
+
 /**
  * Wrap the Vault Key with a KEK derived from `password`:
  *
  *   Master Password → Argon2id → KEK → AES-256-GCM → Wrapped Vault Key
  *
- * Used both when creating a vault and when changing the
- * master password (the Vault Key and data stay the same).
+ * Used when creating a vault and when changing the master password.
+ * `previous` is the date of the password being replaced: the new one is
+ * always dated later, even if this device's clock is behind.
  */
 export async function createVaultEncryption(
   password: string,
-  vaultKey: CryptoKey
+  vaultKey: CryptoKey,
+  previous?: string
 ): Promise<KeyMetadata> {
+  const after = previous ? Date.parse(previous) + 1 : NaN;
+  const updatedAt = new Date(Number.isNaN(after) ? Date.now() : Math.max(Date.now(), after)).toISOString();
+
   const kdf: EncryptedVault["kdf"] = {
     algorithm: "Argon2id",
     salt: bytesToBase64(crypto.getRandomValues(new Uint8Array(16))),
@@ -151,7 +171,7 @@ export async function createVaultEncryption(
         algorithm: "AES-256-GCM",
         iv: bytesToBase64(iv),
         wrappedVaultKey: bytesToBase64(new Uint8Array(wrapped)),
-        updatedAt: new Date().toISOString(),
+        updatedAt,
       },
     };
   } finally {
@@ -190,15 +210,43 @@ export async function unwrapVaultKey(
   }
 }
 
+/**
+ * The password details in a fixed order, passed to AES-GCM as additional
+ * data. Changing any of them makes the vault fail to decrypt.
+ */
+function authenticatedData({ kdf, keyEncryption }: KeyMetadata): Uint8Array<ArrayBuffer> {
+  return encoder.encode(
+    JSON.stringify([
+      "securevault",
+      VAULT_VERSION,
+      kdf.algorithm,
+      kdf.salt,
+      kdf.memoryKiB,
+      kdf.iterations,
+      kdf.parallelism,
+      keyEncryption.algorithm,
+      keyEncryption.iv,
+      keyEncryption.wrappedVaultKey,
+      keyEncryption.updatedAt ?? null,
+    ])
+  );
+}
+
+/** True if the file's password details are covered by its encryption. */
+export function isAuthenticated(vault: EncryptedVault): boolean {
+  return vault.version === VAULT_VERSION;
+}
+
 /** Encrypt VaultData with the unwrapped Vault Key. */
-export async function encryptVaultData(
+async function encryptVaultData(
   vault: VaultData,
-  vaultKey: CryptoKey
+  vaultKey: CryptoKey,
+  keyMetadata: KeyMetadata
 ): Promise<EncryptedVault["vaultEncryption"]> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
 
   const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv, additionalData: authenticatedData(keyMetadata) },
     vaultKey,
     encoder.encode(JSON.stringify(vault))
   );
@@ -215,12 +263,16 @@ export async function decryptVaultData(
   encryptedVault: EncryptedVault,
   vaultKey: CryptoKey
 ): Promise<VaultData> {
-  if (encryptedVault.version !== VAULT_VERSION) {
+  if (encryptedVault.version !== VAULT_VERSION && encryptedVault.version !== LEGACY_VERSION) {
     throw new Error("Unsupported vault version.");
   }
 
+  const iv = base64ToBytes(encryptedVault.vaultEncryption.iv);
+
   const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: base64ToBytes(encryptedVault.vaultEncryption.iv) },
+    isAuthenticated(encryptedVault)
+      ? { name: "AES-GCM", iv, additionalData: authenticatedData(encryptedVault) }
+      : { name: "AES-GCM", iv },
     vaultKey,
     base64ToBytes(encryptedVault.vaultEncryption.ciphertext)
   );
@@ -238,7 +290,7 @@ export async function buildEncryptedVault(
     version: VAULT_VERSION,
     kdf: keyMetadata.kdf,
     keyEncryption: keyMetadata.keyEncryption,
-    vaultEncryption: await encryptVaultData(vault, vaultKey),
+    vaultEncryption: await encryptVaultData(vault, vaultKey, keyMetadata),
   };
 }
 
@@ -254,7 +306,7 @@ export function isEncryptedVault(value: unknown): value is EncryptedVault {
   const isString = (s: unknown) => typeof s === "string" && s.length > 0;
 
   return (
-    v.version === VAULT_VERSION &&
+    (v.version === VAULT_VERSION || v.version === LEGACY_VERSION) &&
     v.kdf?.algorithm === "Argon2id" &&
     isString(v.kdf.salt) &&
     Number.isInteger(v.kdf.memoryKiB) &&

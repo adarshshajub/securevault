@@ -78,17 +78,35 @@ describe("vault encryption", () => {
     expect(again.vaultEncryption.iv).not.toBe(enc.vaultEncryption.iv);
   });
 
-  it("changes the master password without re-keying the data", async () => {
-    const { key, enc } = await makeVault(sample());
+  it("can re-wrap the same key with another password", async () => {
+    const { key } = await makeVault(sample());
 
     const newMeta = await createVaultEncryption("a brand new password", key);
-    const rewrapped = { ...enc, ...newMeta };
+    const rewrapped = await buildEncryptedVault(sample(), key, newMeta);
 
     await expect(unwrapVaultKey(rewrapped, PASSWORD)).rejects.toThrow();
     const newKey = await unwrapVaultKey(rewrapped, "a brand new password");
-    // The old ciphertext still opens with the same Vault Key.
-    const data = await decryptVaultData(enc, newKey);
+    const data = await decryptVaultData(rewrapped, newKey);
     expect(data.cards).toHaveLength(1);
+  });
+});
+
+describe("password details", () => {
+  it("cannot be altered without breaking decryption", async () => {
+    const { key, enc } = await makeVault(sample());
+    const altered: EncryptedVault[] = [
+      { ...enc, keyEncryption: { ...enc.keyEncryption, updatedAt: "2099-01-01T00:00:00.000Z" } },
+      { ...enc, keyEncryption: { ...enc.keyEncryption, wrappedVaultKey: btoa("x".repeat(48)) } },
+      { ...enc, kdf: { ...enc.kdf, iterations: 20 } },
+      { ...enc, version: 2 },
+    ];
+    for (const file of altered) await expect(decryptVaultData(file, key)).rejects.toThrow();
+  });
+
+  it("are always dated after the password they replace", async () => {
+    const future = "2099-01-01T00:00:00.000Z";
+    const meta = await createVaultEncryption(PASSWORD, await generateVaultKey(), future);
+    expect(meta.keyEncryption.updatedAt! > future).toBe(true);
   });
 });
 

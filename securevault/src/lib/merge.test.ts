@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mergeVaults, newestKeyMetadata, sameContents } from "./merge";
+import { mergeVaults, sameContents } from "./merge";
 import { createEmptyVault, normalizeVault, type SecureNote, type VaultData } from "../types/vault";
-import type { EncryptedVault } from "../crypto/vaultCrypto";
 
 const note = (id: string, content: string, updatedAt: string): SecureNote => ({
   id,
@@ -64,15 +63,5 @@ describe("mergeVaults", () => {
     const a = vault({ secureNotes: [note("a", "1", "2026-01-01"), note("b", "2", "2026-01-03")] });
     const b = vault({ secureNotes: [note("b", "3", "2026-01-02"), note("c", "4", "2026-01-01")] });
     expect(sameContents(mergeVaults(a, b), mergeVaults(b, a))).toBe(true);
-  });
-});
-
-describe("newestKeyMetadata", () => {
-  const enc = (updatedAt: string, wrapped: string) =>
-    ({ kdf: {}, keyEncryption: { updatedAt, wrappedVaultKey: wrapped } }) as unknown as EncryptedVault;
-
-  it("adopts a password change made on the other device", () => {
-    const meta = newestKeyMetadata(enc("2026-01-01", "old"), enc("2026-03-01", "new"));
-    expect(meta.keyEncryption.wrappedVaultKey).toBe("new");
   });
 });

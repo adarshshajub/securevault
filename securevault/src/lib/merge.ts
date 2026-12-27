@@ -4,7 +4,6 @@ import {
   type VaultData,
   type VaultItemBase,
 } from "../types/vault";
-import type { EncryptedVault, KeyMetadata } from "../crypto/vaultCrypto";
 
 const newer = (a?: string, b?: string) => (a ?? "") >= (b ?? "");
 
@@ -52,7 +51,7 @@ type Collections = Record<string, VaultItemBase[] | undefined>;
 function collectionKeys(a: VaultData, b: VaultData): string[] {
   const unknown = [a, b].flatMap((v) =>
     Object.entries(v)
-      .filter(([key, value]) => key !== "tombstones" && Array.isArray(value))
+      .filter(([key, value]) => key !== "tombstones" && key !== "retiredVaultKeys" && Array.isArray(value))
       .map(([key]) => key)
   );
   return [...new Set<string>([...COLLECTION_KEYS, ...unknown])].sort();
@@ -82,18 +81,6 @@ export function mergeVaults(local: VaultData, remote: VaultData): VaultData {
   }
 
   return merged;
-}
-
-/** Pick whichever side changed its master password most recently. */
-export function newestKeyMetadata(
-  local: EncryptedVault,
-  remote: EncryptedVault
-): KeyMetadata {
-  const pick = newer(local.keyEncryption.updatedAt, remote.keyEncryption.updatedAt)
-    ? local
-    : remote;
-
-  return { kdf: pick.kdf, keyEncryption: pick.keyEncryption };
 }
 
 /** True when both vaults hold identical items (ignoring order). */

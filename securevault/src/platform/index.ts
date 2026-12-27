@@ -25,9 +25,9 @@ export const isNativeApp = platform !== "web";
  * Call `onBackground` when the app is sent to the background.
  * The browser's visibilitychange already covers web and desktop
  * (minimise); Android also gets the native "pause" event, which
- * fires reliably when switching apps.
+ * fires reliably when switching apps, and "resume" on return.
  */
-export async function onAppBackground(onBackground: () => void): Promise<() => void> {
+export async function onAppBackground(onBackground: () => void, onForeground: () => void): Promise<() => void> {
   if (platform === "desktop") {
     // Sent by the Tauri backend when the window is minimised.
     window.addEventListener("securevault-background", onBackground);
@@ -36,8 +36,8 @@ export async function onAppBackground(onBackground: () => void): Promise<() => v
   if (platform !== "android") return () => undefined;
 
   const { App } = await import("@capacitor/app");
-  const handle = await App.addListener("pause", onBackground);
+  const handles = [await App.addListener("pause", onBackground), await App.addListener("resume", onForeground)];
   return () => {
-    handle.remove();
+    handles.forEach((handle) => handle.remove());
   };
 }

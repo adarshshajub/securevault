@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { formatCardNumber, generatePassword, maskNumber } from "./utils";
+import { formatCardNumber, generatePassword, maskNumber, newPasswordProblem } from "./utils";
 import { loadEncryptedVault, saveEncryptedVault } from "../storage/vaultStorage";
 import type { EncryptedVault } from "../crypto/vaultCrypto";
 
@@ -18,6 +18,17 @@ describe("generatePassword", () => {
 
   it("does not repeat", () => {
     expect(new Set(Array.from({ length: 100 }, () => generatePassword())).size).toBe(100);
+  });
+});
+
+describe("newPasswordProblem", () => {
+  it("accepts passphrases and mixed passwords", () => {
+    for (const p of ["correct horse battery staple", "Tr1cky-Enough", "river-lamp-orbit-tin"]) expect(newPasswordProblem(p, p)).toBeNull();
+  });
+
+  it("rejects short, simple, repetitive or mismatched ones", () => {
+    for (const p of ["Sh0rt!", "password1234", "Password1234", "P@ssw0rd@2026", "Welcome@12345", "Qwerty123456!", "aaaaaaaaaaaaaaaaaaaa"]) expect(newPasswordProblem(p, p)).not.toBeNull();
+    expect(newPasswordProblem("correct horse battery staple", "other")).toBe("Passwords do not match.");
   });
 });
 
