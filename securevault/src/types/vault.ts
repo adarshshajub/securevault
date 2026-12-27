@@ -18,6 +18,8 @@ export interface Card extends VaultItemBase {
   creditLimit?: string;
   billingDate?: string;
   paymentDueDate?: string;
+  /** Current bill in rupees; the user updates it each month. */
+  amountDue?: string;
   notes?: string;
 }
 

@@ -193,6 +193,7 @@ export function ItemSection({
         {filtered.map((item) => {
           const r = asRecord(item);
           const isRevealed = revealed.has(item.id);
+          const hasSecret = section.shownSecrets.some((key) => r[key]);
 
           return (
             <div className="vault-item" key={item.id}>
@@ -206,6 +207,7 @@ export function ItemSection({
                   .filter((key) => r[key])
                   .map((key) => {
                     const field = section.fields.find((f) => f.key === key)!;
+                    const label = field.shortLabel ?? field.label;
                     const shown = field.display
                       ? field.display(r[key], isRevealed)
                       : isRevealed
@@ -214,15 +216,15 @@ export function ItemSection({
 
                     return (
                       <div className="sensitive-value" key={key}>
-                        <span className="sensitive-label">{field.label}</span>
+                        <span className="sensitive-label">{label}</span>
                         <span className={key === "content" ? "sensitive-text multiline" : "sensitive-text"}>
                           {shown}
                         </span>
                         <button
                           className="icon-button"
                           title="Copy"
-                          aria-label={`Copy ${field.label}`}
-                          onClick={() => copy(r[key], field.label)}
+                          aria-label={`Copy ${label}`}
+                          onClick={() => copy(r[key], label)}
                         >
                           📋
                         </button>
@@ -237,9 +239,9 @@ export function ItemSection({
               </div>
 
               <div className="item-actions">
-                {(section.shownSecrets.length > 0 || r.notes) && (
+                {(hasSecret || r.notes) && (
                   <button onClick={() => toggleReveal(item.id)}>
-                    {section.shownSecrets.length === 0 ? (isRevealed ? "Hide notes" : "Notes") : isRevealed ? "Hide" : "Show"}
+                    {!hasSecret ? (isRevealed ? "Hide notes" : "Notes") : isRevealed ? "Hide" : "Show"}
                   </button>
                 )}
                 <button onClick={() => openEdit(item)}>Edit</button>

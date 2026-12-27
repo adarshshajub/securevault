@@ -41,13 +41,14 @@ Google Drive.
 
 **Vault items**
 - **Cards**, **bank accounts**, **banking logins** (with a random password
-  generator) and **secure notes**. CVVs are deliberately not stored.
+  generator) and **secure notes**. Card number and expiry are optional; CVVs are
+  deliberately not stored.
 - Masked by default, Show/Hide, search, edit, delete with confirm.
 - **Copy to clipboard** with automatic clipboard wipe (15–120 s), done in native
   code so it works while you are in another app. On Windows, copies also stay out
   of clipboard history (Win+V). Some phone keyboards keep their own history,
   which Android does not let other apps clear.
-- Dashboard: item counts, upcoming credit-card payment days, cards expiring soon.
+- Dashboard: item counts, upcoming credit-card payments, cards expiring soon.
 
 **EMI tracker**
 - Loan amount, rate, number of EMIs and first EMI date; the monthly EMI is

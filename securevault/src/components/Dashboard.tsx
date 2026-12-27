@@ -34,7 +34,13 @@ function cardReminders(cards: Card[]): Reminder[] {
       page: "cards",
       icon: "💳",
       title: c.name,
-      detail: `${c.bank} • •••• ${c.cardNumber.slice(-4)}`,
+      detail: [
+        c.bank,
+        c.cardNumber && `•••• ${c.cardNumber.slice(-4)}`,
+        Number(c.amountDue) > 0 && formatMoney(Number(c.amountDue)),
+      ]
+        .filter(Boolean)
+        .join(" • "),
       days: daysUntil(Number(c.paymentDueDate), today),
     }));
 }
@@ -89,6 +95,7 @@ function expiringCards(cards: Card[]) {
   const now = new Date();
   const current = now.getFullYear() % 100 * 12 + now.getMonth() + 1;
   return cards.filter((c) => {
+    if (!c.expiryMonth || !c.expiryYear) return false;
     const expiry = Number(c.expiryYear) * 12 + Number(c.expiryMonth);
     return expiry - current <= 2;
   });
